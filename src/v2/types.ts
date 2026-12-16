@@ -35,8 +35,10 @@ export interface V2AppSettings {
   courts: string[];
   paymentSummaryTitle: string;
   paymentInstructions: string;
+  paymentInstructionsTemplate?: string;
   organizerHandles: string[];
   organizers?: OrganizerConfig[];
+  defaultCollectorPlayerId?: string;
   defaultPollQuestion: string;
 }
 

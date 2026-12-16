@@ -1,4 +1,5 @@
-import type { PaymentSummaryRow, V2AppSettings } from '../types';
+import { DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE } from '../constants';
+import type { OrganizerConfig, PaymentSummaryRow, V2AppSettings } from '../types';
 import { normalizeHandle, stripLeadingAt } from './formatters';
 import type { PollRosterCalculation } from './rosterCalculator';
 
@@ -172,6 +173,64 @@ export function isOrganizerPlayer(
 }
 
 /**
+ * Renders Payment Summary instructions by replacing `{zelle}` in `template`
+ * with the trimmed `zelle` value, falling back to `fallbackInstructions` when
+ * `zelle` or `template` is blank.
+ */
+export function renderPaymentInstructions(
+  template: string,
+  zelle: string | undefined,
+  fallbackInstructions: string,
+): string {
+  const trimmedZelle = zelle?.trim();
+  const trimmedTemplate = template.trim();
+  if (!trimmedZelle || !trimmedTemplate) {
+    return fallbackInstructions;
+  }
+  return trimmedTemplate.replace(/\{zelle\}/g, () => trimmedZelle);
+}
+
+/**
+ * Resolves the active default Collector Organizer from Settings:
+ * prefers `defaultCollectorPlayerId` when it matches a configured Organizer,
+ * otherwise picks the first Organizer with a non-empty `zelle` value.
+ */
+export function resolveDefaultCollector(
+  settings: Pick<V2AppSettings, 'organizers' | 'defaultCollectorPlayerId'>,
+): OrganizerConfig | undefined {
+  const organizers = settings.organizers ?? [];
+  const defaultId = settings.defaultCollectorPlayerId?.trim();
+  if (defaultId) {
+    const matched = organizers.find((organizer) => organizer.playerId === defaultId);
+    if (matched) {
+      return matched;
+    }
+  }
+  return organizers.find((organizer) => Boolean(organizer.zelle?.trim()));
+}
+
+/**
+ * Resolves default Payment Summary instructions from Settings using the default
+ * Collector's Zelle + template, falling back gracefully to `settings.paymentInstructions`.
+ */
+export function resolveDefaultPaymentInstructions(
+  settings: Pick<
+    V2AppSettings,
+    | 'paymentInstructions'
+    | 'paymentInstructionsTemplate'
+    | 'organizers'
+    | 'defaultCollectorPlayerId'
+  >,
+): string {
+  const collector = resolveDefaultCollector(settings);
+  const template =
+    settings.paymentInstructionsTemplate !== undefined
+      ? settings.paymentInstructionsTemplate
+      : DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE;
+  return renderPaymentInstructions(template, collector?.zelle, settings.paymentInstructions);
+}
+
+/**
  * Computes the app-only "Total to collect" sum from Payment Summary rows.
  */
 export function computePaymentSummaryTotal(
@@ -195,13 +254,19 @@ export function buildInitialPaymentSummaryState(
   calculation: PollRosterCalculation,
   settings: Pick<
     V2AppSettings,
-    'paymentSummaryTitle' | 'paymentInstructions' | 'organizerHandles' | 'organizers'
+    | 'paymentSummaryTitle'
+    | 'paymentInstructions'
+    | 'paymentInstructionsTemplate'
+    | 'defaultCollectorPlayerId'
+    | 'organizerHandles'
+    | 'organizers'
   >,
   customHeader?: string,
   customNote?: string,
 ): InitialPaymentSummaryDraft {
   const title = customHeader !== undefined ? customHeader : settings.paymentSummaryTitle;
-  const instructions = customNote !== undefined ? customNote : settings.paymentInstructions;
+  const instructions =
+    customNote !== undefined ? customNote : resolveDefaultPaymentInstructions(settings);
 
   const sortedPayments = [...calculation.playerPayments].sort((a, b) =>
     a.name.localeCompare(b.name),

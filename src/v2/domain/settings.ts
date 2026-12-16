@@ -1,9 +1,23 @@
-import { DEFAULT_V2_SETTINGS, normalizeHandle } from '../constants';
+import {
+  DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE,
+  DEFAULT_V2_SETTINGS,
+  normalizeHandle,
+} from '../constants';
 import type { OrganizerConfig, SavedChat, V2AppSettings } from '../types';
 import { stripLeadingAt } from './formatters';
-import { isRealTelegramUserId } from './telegramFormatter';
+import {
+  isRealTelegramUserId,
+  renderPaymentInstructions,
+  resolveDefaultCollector,
+  resolveDefaultPaymentInstructions,
+} from './telegramFormatter';
 
-export { normalizeHandle };
+export {
+  normalizeHandle,
+  renderPaymentInstructions,
+  resolveDefaultCollector,
+  resolveDefaultPaymentInstructions,
+};
 
 export function normalizeHandles(handles: readonly string[]): string[] {
   const seen = new Set<string>();
@@ -120,6 +134,11 @@ export function resolveV2Settings(
       ? stored.paymentInstructions
       : DEFAULT_V2_SETTINGS.paymentInstructions;
 
+  const paymentInstructionsTemplate =
+    stored?.paymentInstructionsTemplate !== undefined
+      ? stored.paymentInstructionsTemplate
+      : DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE;
+
   const organizerHandles =
     stored?.organizerHandles !== undefined
       ? normalizeHandles(stored.organizerHandles)
@@ -129,6 +148,13 @@ export function resolveV2Settings(
     stored?.organizers !== undefined
       ? normalizeOrganizers(stored.organizers)
       : [];
+
+  const candidateDefaultCollectorId = stored?.defaultCollectorPlayerId?.trim();
+  const defaultCollectorPlayerId =
+    candidateDefaultCollectorId &&
+    organizers.some((organizer) => organizer.playerId === candidateDefaultCollectorId)
+      ? candidateDefaultCollectorId
+      : undefined;
 
   const defaultPollQuestion =
     stored?.defaultPollQuestion !== undefined
@@ -142,8 +168,10 @@ export function resolveV2Settings(
     courts,
     paymentSummaryTitle,
     paymentInstructions,
+    paymentInstructionsTemplate,
     organizerHandles,
     organizers,
+    ...(defaultCollectorPlayerId ? { defaultCollectorPlayerId } : {}),
     defaultPollQuestion,
   };
 }

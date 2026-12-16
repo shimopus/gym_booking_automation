@@ -93,7 +93,10 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
     expect(within(dialog).getByLabelText(/payment summary title/i)).toHaveValue(
       '💰 Summary Payments',
     );
-    expect(within(dialog).getByLabelText(/payment instructions/i)).toHaveValue(
+    expect(within(dialog).getByLabelText(/payment instructions template/i)).toHaveValue(
+      'Деньги переводим по Zelle: {zelle}',
+    );
+    expect(within(dialog).getByLabelText(/fallback payment instructions/i)).toHaveValue(
       'Деньги переводим по Zelle: 6692045921',
     );
 
@@ -263,7 +266,7 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
     await user.clear(titleInput);
     await user.type(titleInput, '🏐 Weekly Court Split');
 
-    const instructionsInput = within(dialog).getByLabelText(/payment instructions/i);
+    const instructionsInput = within(dialog).getByLabelText(/fallback payment instructions/i);
     await user.clear(instructionsInput);
     await user.type(instructionsInput, 'Send via Zelle 555-0100');
 
@@ -299,6 +302,7 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
       courts: ['VB1', 'VB2', 'VB3', 'MS4', 'MS5', 'MS6', 'MS7', 'BBallA', 'BBallB'],
       paymentSummaryTitle: '🏐 Weekly Court Split',
       paymentInstructions: 'Send via Zelle 555-0100',
+      paymentInstructionsTemplate: 'Деньги переводим по Zelle: {zelle}',
       organizerHandles: [],
       organizers: [
         {
@@ -337,7 +341,7 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
     expect(within(reopened).getByLabelText(/payment summary title/i)).toHaveValue(
       '🏐 Weekly Court Split',
     );
-    expect(within(reopened).getByLabelText(/payment instructions/i)).toHaveValue(
+    expect(within(reopened).getByLabelText(/fallback payment instructions/i)).toHaveValue(
       'Send via Zelle 555-0100',
     );
     const organizersList = within(reopened).getByRole('list', { name: /^organizers$/i });
@@ -599,5 +603,132 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
     await user.click(within(dialog).getByRole('button', { name: /save settings/i }));
     expect(screen.queryByRole('dialog', { name: /settings/i })).not.toBeInTheDocument();
     expect(readCurrentV2Settings(baseAdapters)?.defaultHourlyRate).toBe(120);
+  });
+
+  it('edits and persists per-Organizer Zelle (phone or email), default Collector selection, and Payment Instructions Template (#14)', async () => {
+    const user = userEvent.setup();
+    const adapters = createInMemoryAdapters({
+      user: ALLOWLISTED_USER,
+      v2Settings: null,
+      v2Players: [
+        {
+          id: 'tg_101',
+          telegramUserId: 101,
+          name: 'Alex Organizer',
+          username: 'alex_vb',
+          createdAt: 100,
+          updatedAt: 100,
+        },
+        {
+          id: 'tg_202',
+          telegramUserId: 202,
+          name: 'Anna Collector',
+          username: 'anna_vb',
+          createdAt: 200,
+          updatedAt: 200,
+        },
+        {
+          id: 'manual_3',
+          name: 'Sam Backup',
+          createdAt: 300,
+          updatedAt: 300,
+        },
+      ],
+      telegramSettings: { tgBotToken: '111:tok', lastUpdateId: 0 },
+    });
+
+    const { unmount } = render(<V2App adapters={adapters} />);
+    await user.click(screen.getByRole('button', { name: /settings/i }));
+    const dialog = screen.getByRole('dialog', { name: /settings/i });
+
+    // Edit Payment Instructions Template
+    const templateInput = within(dialog).getByLabelText(/payment instructions template/i);
+    expect(templateInput).toHaveValue('Деньги переводим по Zelle: {zelle}');
+    await user.clear(templateInput);
+    await user.type(templateInput, 'Zelle to {{zelle} please');
+
+    // Add three Organizers from the directory
+    const picker = within(dialog).getByTestId('player-picker');
+    await user.click(within(picker).getByRole('button', { name: /alex organizer/i }));
+    await user.click(within(picker).getByRole('button', { name: /anna collector/i }));
+    await user.click(within(picker).getByRole('button', { name: /sam backup/i }));
+
+    // Enter trimmed phone on Alex, email on Anna, leave whitespace-only on Sam
+    await user.type(
+      within(dialog).getByLabelText(/zelle for alex organizer/i),
+      '  669-204-5921  ',
+    );
+    await user.type(
+      within(dialog).getByLabelText(/zelle for anna collector/i),
+      '  anna@volleyball.org  ',
+    );
+    await user.type(within(dialog).getByLabelText(/zelle for sam backup/i), '   ');
+
+    // Select Anna Collector as Default Collector
+    await user.click(
+      within(dialog).getByRole('radio', {
+        name: /select anna collector as default collector/i,
+      }),
+    );
+
+    await user.click(within(dialog).getByRole('button', { name: /save settings/i }));
+    expect(screen.queryByRole('dialog', { name: /settings/i })).not.toBeInTheDocument();
+
+    const saved = readCurrentV2Settings(adapters);
+    expect(saved?.paymentInstructionsTemplate).toBe('Zelle to {zelle} please');
+    expect(saved?.defaultCollectorPlayerId).toBe('tg_202');
+    expect(saved?.organizers).toEqual([
+      {
+        playerId: 'tg_101',
+        name: 'Alex Organizer',
+        username: 'alex_vb',
+        telegramUserId: 101,
+        zelle: '669-204-5921',
+      },
+      {
+        playerId: 'tg_202',
+        name: 'Anna Collector',
+        username: 'anna_vb',
+        telegramUserId: 202,
+        zelle: 'anna@volleyball.org',
+      },
+      {
+        playerId: 'manual_3',
+        name: 'Sam Backup',
+      },
+    ]);
+    // Whitespace-only zelle must be omitted rather than saved as empty string or undefined
+    expect('zelle' in saved!.organizers![2]).toBe(false);
+
+    // Remount and verify reload + removing the default Collector clears defaultCollectorPlayerId
+    unmount();
+    render(<V2App adapters={adapters} />);
+    await user.click(screen.getByRole('button', { name: /settings/i }));
+    const reopened = screen.getByRole('dialog', { name: /settings/i });
+
+    expect(within(reopened).getByLabelText(/payment instructions template/i)).toHaveValue(
+      'Zelle to {zelle} please',
+    );
+    expect(within(reopened).getByLabelText(/zelle for alex organizer/i)).toHaveValue(
+      '669-204-5921',
+    );
+    expect(within(reopened).getByLabelText(/zelle for anna collector/i)).toHaveValue(
+      'anna@volleyball.org',
+    );
+    expect(
+      within(reopened).getByRole('radio', {
+        name: /select anna collector as default collector/i,
+      }),
+    ).toBeChecked();
+
+    // Remove Anna Collector -> defaultCollectorPlayerId must be omitted on save
+    await user.click(
+      within(reopened).getByRole('button', { name: /remove organizer anna collector/i }),
+    );
+    await user.click(within(reopened).getByRole('button', { name: /save settings/i }));
+
+    const afterRemove = readCurrentV2Settings(adapters);
+    expect('defaultCollectorPlayerId' in afterRemove!).toBe(false);
+    expect(afterRemove?.organizers?.map((o) => o.playerId)).toEqual(['tg_101', 'manual_3']);
   });
 });
