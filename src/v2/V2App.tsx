@@ -18,6 +18,7 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { CreatePollTab } from './components/CreatePollTab';
 import { ImportLegacyModal } from './components/ImportLegacyModal';
 import { PollDetailModal } from './components/PollDetailModal';
+import { PublishPreviewSection } from './components/PublishPreviewSection';
 import { RosterPreparationView } from './components/RosterPreparationView';
 import { SettingsModal } from './components/SettingsModal';
 import { isAllowlistedUser } from './constants';
@@ -34,6 +35,7 @@ import {
   permanentlyDeleteArchivedPoll,
   unarchivePoll,
 } from './domain/pollArchive';
+import { publishPoll, type PublishPollResult } from './domain/publishPoll';
 import { resolveV2Settings } from './domain/settings';
 import {
   createVoteSyncController,
@@ -322,6 +324,21 @@ function V2Workspace({
       return player;
     },
     [adapters.store],
+  );
+
+  const handlePublishPoll = useCallback(
+    async (params: {
+      poll: V2Poll;
+      draftTitle: string;
+      draftInstructions: string;
+    }): Promise<PublishPollResult> => {
+      return publishPoll(adapters, params.poll, {
+        settings: effectiveSettings,
+        draftTitle: params.draftTitle,
+        draftInstructions: params.draftInstructions,
+      });
+    },
+    [adapters, effectiveSettings],
   );
 
   const openConfirmAction = (kind: PendingArchiveAction['kind'], poll: V2Poll) => {
@@ -616,6 +633,16 @@ function V2Workspace({
               directoryPlayers={players}
               onUpdatePoll={(updater) => handleUpdateStoppedPoll(stoppedPoll.id, updater)}
               onCreateManualPlayer={handleCreateManualPlayer}
+              renderPublishSection={({ poll: currentPoll, calculation }) => (
+                <PublishPreviewSection
+                  poll={currentPoll}
+                  calculation={calculation}
+                  settings={effectiveSettings}
+                  hasBotToken={hasBotToken}
+                  onUpdatePoll={(updater) => handleUpdateStoppedPoll(currentPoll.id, updater)}
+                  onPublish={handlePublishPoll}
+                />
+              )}
             />
           )}
           headerActions={
