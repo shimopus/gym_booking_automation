@@ -1,9 +1,19 @@
 import type { PaymentSummaryRow, V2AppSettings } from '../types';
 import { normalizeHandle, stripLeadingAt } from './formatters';
 import type { PollRosterCalculation } from './rosterCalculator';
+import { resolveDefaultPaymentInstructions } from './settings';
 
 export const MISSING_PRICE_WARNING_TEXT =
   '⚠️ Note: Some sessions had missing price data. Totals might be incomplete.';
+
+export const MAX_REAL_TELEGRAM_USER_ID_EXCLUSIVE = 1_000_000_000_000;
+
+export const INVALID_TELEGRAM_USER_ID_MESSAGE =
+  'Telegram User ID must be a positive whole number less than 1,000,000,000,000.';
+
+export type ParsedTelegramUserIdResult =
+  | { ok: true; value: number | undefined }
+  | { ok: false; error: string };
 
 export interface TelegramPlayerMentionInput {
   name: string;
@@ -33,26 +43,46 @@ export function escapeTelegramHtml(text: string): string {
 }
 
 /**
- * Returns true strictly for real positive integer Telegram user IDs on non-manual Players.
+ * Returns true strictly for real positive integer Telegram user IDs `< 1e12`
+ * (including manually entered Players, while excluding legacy synthetic timestamp IDs `>= 1e12`).
  */
 export function isRealTelegramUserId(
   telegramUserId: number | undefined,
-  isManual?: boolean,
 ): telegramUserId is number {
   return (
-    !isManual &&
     typeof telegramUserId === 'number' &&
     Number.isFinite(telegramUserId) &&
     Number.isInteger(telegramUserId) &&
-    telegramUserId > 0
+    telegramUserId > 0 &&
+    telegramUserId < MAX_REAL_TELEGRAM_USER_ID_EXCLUSIVE
   );
+}
+
+/**
+ * Parses an optional Telegram User ID string entered by an organizer.
+ * Empty/whitespace strings succeed with `value: undefined`; any non-empty input
+ * must be digits representing a positive integer strictly less than `1e12`.
+ */
+export function parseTelegramUserIdInput(raw: string): ParsedTelegramUserIdResult {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: true, value: undefined };
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, error: INVALID_TELEGRAM_USER_ID_MESSAGE };
+  }
+  const parsed = Number(trimmed);
+  if (!isRealTelegramUserId(parsed)) {
+    return { ok: false, error: INVALID_TELEGRAM_USER_ID_MESSAGE };
+  }
+  return { ok: true, value: parsed };
 }
 
 /**
  * Formats a Player display mention for Telegram HTML messages:
  * - Has handle -> `EscapedName (@escapedHandle)`
- * - No handle + real Telegram user ID -> `<a href="tg://user?id=ID">EscapedName</a>`
- * - Manual Player without handle -> `EscapedName`
+ * - No handle + real Telegram user ID (`> 0 && < 1e12`) -> `<a href="tg://user?id=ID">EscapedName</a>`
+ * - Otherwise -> `EscapedName`
  */
 export function formatPlayerMention(player: TelegramPlayerMentionInput): string {
   const escapedName = escapeTelegramHtml(player.name);
@@ -62,7 +92,7 @@ export function formatPlayerMention(player: TelegramPlayerMentionInput): string 
     return `${escapedName} (@${escapeTelegramHtml(handle)})`;
   }
 
-  if (isRealTelegramUserId(player.telegramUserId, player.isManual)) {
+  if (isRealTelegramUserId(player.telegramUserId)) {
     return `<a href="tg://user?id=${player.telegramUserId}">${escapedName}</a>`;
   }
 
@@ -83,6 +113,12 @@ export function formatLineupHtml(
   return html;
 }
 
+export interface OrganizerMatchTarget {
+  playerId?: string;
+  telegramUserId?: number;
+  username?: string;
+}
+
 export function isOrganizerHandle(
   username: string | undefined,
   organizerHandles: readonly string[],
@@ -97,6 +133,61 @@ export function isOrganizerHandle(
     }
   }
   return false;
+}
+
+/**
+ * Returns true if the given Player matches any configured Organizer in Settings
+ * by `playerId`, real `telegramUserId`, or case-insensitive normalized `@handle`
+ * (including legacy `organizerHandles` entries).
+ */
+export function isOrganizerPlayer(
+  player: OrganizerMatchTarget,
+  settings: Pick<V2AppSettings, 'organizerHandles' | 'organizers'>,
+): boolean {
+  const organizers = settings.organizers ?? [];
+  const playerId = player.playerId?.trim();
+  const hasRealPlayerTelegramId = isRealTelegramUserId(player.telegramUserId);
+  const normalizedPlayerHandle = player.username ? normalizeHandle(player.username) : '';
+
+  for (const organizer of organizers) {
+    if (playerId && organizer.playerId.trim() === playerId) {
+      return true;
+    }
+    if (
+      hasRealPlayerTelegramId &&
+      isRealTelegramUserId(organizer.telegramUserId) &&
+      organizer.telegramUserId === player.telegramUserId
+    ) {
+      return true;
+    }
+    if (
+      normalizedPlayerHandle &&
+      organizer.username &&
+      normalizeHandle(organizer.username) === normalizedPlayerHandle
+    ) {
+      return true;
+    }
+  }
+
+  return isOrganizerHandle(normalizedPlayerHandle, settings.organizerHandles);
+}
+
+/**
+ * Renders Payment Summary instructions by replacing `{zelle}` in `template`
+ * with the trimmed `zelle` value, falling back to `fallbackInstructions` when
+ * `zelle` or `template` is blank.
+ */
+export function renderPaymentInstructions(
+  template: string,
+  zelle: string | undefined,
+  fallbackInstructions: string,
+): string {
+  const trimmedZelle = zelle?.trim();
+  const trimmedTemplate = template.trim();
+  if (!trimmedZelle || !trimmedTemplate) {
+    return fallbackInstructions;
+  }
+  return trimmedTemplate.replace(/\{zelle\}/g, () => trimmedZelle);
 }
 
 /**
@@ -115,20 +206,27 @@ export function computePaymentSummaryTotal(
 /**
  * Builds the initial Payment Summary draft state from a Roster calculation and Settings:
  * - Sorted alphabetically by Player name
- * - Auto-marks configured organizer handles (case-insensitive) as `paid: true`, everyone else `false`
- * - Preserves `hasMissingPriceWarning` and strips any non-real/manual `telegramUserId`
+ * - Auto-marks configured Organizers (by playerId, real telegramUserId, or normalized @handle,
+ *   including legacy organizerHandles) as `paid: true`, everyone else `false`
+ * - Preserves `hasMissingPriceWarning` and strips any non-real/synthetic `telegramUserId`
  */
 export function buildInitialPaymentSummaryState(
   calculation: PollRosterCalculation,
   settings: Pick<
     V2AppSettings,
-    'paymentSummaryTitle' | 'paymentInstructions' | 'organizerHandles'
+    | 'paymentSummaryTitle'
+    | 'paymentInstructions'
+    | 'paymentInstructionsTemplate'
+    | 'defaultCollectorPlayerId'
+    | 'organizerHandles'
+    | 'organizers'
   >,
   customHeader?: string,
   customNote?: string,
 ): InitialPaymentSummaryDraft {
   const title = customHeader !== undefined ? customHeader : settings.paymentSummaryTitle;
-  const instructions = customNote !== undefined ? customNote : settings.paymentInstructions;
+  const instructions =
+    customNote !== undefined ? customNote : resolveDefaultPaymentInstructions(settings);
 
   const sortedPayments = [...calculation.playerPayments].sort((a, b) =>
     a.name.localeCompare(b.name),
@@ -136,7 +234,7 @@ export function buildInitialPaymentSummaryState(
 
   const rows: PaymentSummaryRow[] = sortedPayments.map((payment) => {
     const cleanHandle = stripLeadingAt(payment.username);
-    const hasRealId = isRealTelegramUserId(payment.telegramUserId, payment.isManual);
+    const hasRealId = isRealTelegramUserId(payment.telegramUserId);
     return {
       id: payment.playerId,
       playerId: payment.playerId,
@@ -144,7 +242,14 @@ export function buildInitialPaymentSummaryState(
       name: payment.name,
       ...(cleanHandle ? { username: cleanHandle } : {}),
       amount: payment.total,
-      paid: isOrganizerHandle(cleanHandle, settings.organizerHandles),
+      paid: isOrganizerPlayer(
+        {
+          playerId: payment.playerId,
+          ...(hasRealId ? { telegramUserId: payment.telegramUserId } : {}),
+          ...(cleanHandle ? { username: cleanHandle } : {}),
+        },
+        settings,
+      ),
     };
   });
 

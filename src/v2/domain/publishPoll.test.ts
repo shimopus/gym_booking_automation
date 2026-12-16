@@ -294,4 +294,47 @@ describe('publishPoll (idempotent sequential publishing & Legacy mirror)', () =>
     }
     expect(adapters.controls.getSentMessages()).toHaveLength(0);
   });
+
+  it('uses the default Collector Zelle and template when no draftPaymentInstructions override exists, and preserves explicit draftPaymentInstructions', async () => {
+    const settingsWithCollectors = {
+      ...DEFAULT_V2_SETTINGS,
+      paymentInstructions: 'Fallback Zelle: 000',
+      paymentInstructionsTemplate: 'Send via Zelle: {zelle}',
+      defaultCollectorPlayerId: 'tg_2',
+      organizers: [
+        { playerId: 'tg_1', name: 'Alice', username: 'org_handle', zelle: '111-222-3333' },
+        { playerId: 'tg_2', name: 'Bob', zelle: 'bob@example.com' },
+      ],
+    };
+
+    const pollWithoutDraft = createStoppedPoll({ id: 'poll-pub-default-collector' });
+    const adapters1 = createInMemoryAdapters({
+      telegramSettings: { tgBotToken: 'bot-token', lastUpdateId: 0 },
+      v2Polls: [pollWithoutDraft],
+    });
+
+    const result1 = await publishPoll(adapters1, pollWithoutDraft, {
+      settings: settingsWithCollectors,
+    });
+    expect(result1.ok).toBe(true);
+    const sentSummary1 = adapters1.controls.getSentMessages()[2];
+    expect(sentSummary1.text).toContain('Send via Zelle: bob@example.com');
+
+    const pollWithManualDraft = createStoppedPoll({
+      id: 'poll-pub-manual-draft',
+      draftPaymentInstructions: 'Cash in person tonight',
+    });
+    const adapters2 = createInMemoryAdapters({
+      telegramSettings: { tgBotToken: 'bot-token', lastUpdateId: 0 },
+      v2Polls: [pollWithManualDraft],
+    });
+
+    const result2 = await publishPoll(adapters2, pollWithManualDraft, {
+      settings: settingsWithCollectors,
+    });
+    expect(result2.ok).toBe(true);
+    const sentSummary2 = adapters2.controls.getSentMessages()[2];
+    expect(sentSummary2.text).toContain('Cash in person tonight');
+    expect(sentSummary2.text).not.toContain('bob@example.com');
+  });
 });

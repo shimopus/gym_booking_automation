@@ -9,6 +9,10 @@ import {
   formatLineupHtml,
   formatPaymentSummaryHtml,
   formatPlayerMention,
+  isOrganizerPlayer,
+  isRealTelegramUserId,
+  parseTelegramUserIdInput,
+  renderPaymentInstructions,
 } from './telegramFormatter';
 
 describe('telegramFormatter', () => {
@@ -41,30 +45,59 @@ describe('telegramFormatter', () => {
       ).toBe('Bob (@bob&lt;tag&gt;&amp;1)');
     });
 
-    it('emits tg://user?id= link ONLY for real positive integer Telegram IDs without handles', () => {
+    it('emits tg://user?id= link for real positive integer Telegram IDs (< 1e12) without handles, including manual Players', () => {
       expect(
         formatPlayerMention({
           name: 'Bob <Setter> & Capt',
           telegramUserId: 456789,
         }),
       ).toBe('<a href="tg://user?id=456789">Bob &lt;Setter&gt; &amp; Capt</a>');
+
+      expect(
+        formatPlayerMention({
+          name: 'Manual With ID',
+          telegramUserId: 999,
+          isManual: true,
+        }),
+      ).toBe('<a href="tg://user?id=999">Manual With ID</a>');
+
+      expect(
+        formatPlayerMention({
+          name: 'Max Valid ID',
+          telegramUserId: 999_999_999_999,
+          isManual: true,
+        }),
+      ).toBe('<a href="tg://user?id=999999999999">Max Valid ID</a>');
     });
 
-    it('renders plain escaped Name for manual Players without handles and never emits tg://user links', () => {
+    it('renders plain escaped Name when neither handle nor valid Telegram User ID (< 1e12) is present', () => {
       expect(
         formatPlayerMention({
           name: 'Manual <Guest> & Friend',
         }),
       ).toBe('Manual &lt;Guest&gt; &amp; Friend');
 
-      // Even if a stale or invalid ID exists on an explicitly manual entry or non-positive/NaN ID
       expect(
         formatPlayerMention({
-          name: 'Flagged Manual',
-          telegramUserId: 999,
+          name: 'Legacy Synthetic Timestamp ID',
+          telegramUserId: 1_000_000_000_000,
           isManual: true,
         }),
-      ).toBe('Flagged Manual');
+      ).toBe('Legacy Synthetic Timestamp ID');
+
+      expect(
+        formatPlayerMention({
+          name: 'Legacy Large Synthetic ID',
+          telegramUserId: 1_735_000_000_000,
+        }),
+      ).toBe('Legacy Large Synthetic ID');
+
+      expect(
+        formatPlayerMention({
+          name: 'Decimal ID',
+          telegramUserId: 123.45,
+        }),
+      ).toBe('Decimal ID');
 
       expect(
         formatPlayerMention({
@@ -86,6 +119,36 @@ describe('telegramFormatter', () => {
           telegramUserId: Number.NaN,
         }),
       ).toBe('NaN ID');
+    });
+  });
+
+  describe('isRealTelegramUserId & parseTelegramUserIdInput', () => {
+    it('accepts positive integers strictly less than 1e12 and rejects invalid or synthetic IDs', () => {
+      expect(isRealTelegramUserId(1)).toBe(true);
+      expect(isRealTelegramUserId(999_999_999_999)).toBe(true);
+      expect(isRealTelegramUserId(undefined)).toBe(false);
+      expect(isRealTelegramUserId(0)).toBe(false);
+      expect(isRealTelegramUserId(-1)).toBe(false);
+      expect(isRealTelegramUserId(12.5)).toBe(false);
+      expect(isRealTelegramUserId(Number.NaN)).toBe(false);
+      expect(isRealTelegramUserId(Number.POSITIVE_INFINITY)).toBe(false);
+      expect(isRealTelegramUserId(1_000_000_000_000)).toBe(false);
+      expect(isRealTelegramUserId(1_735_000_000_000)).toBe(false);
+    });
+
+    it('parses optional Telegram User ID text input with clear validation errors', () => {
+      expect(parseTelegramUserIdInput('')).toEqual({ ok: true, value: undefined });
+      expect(parseTelegramUserIdInput('   ')).toEqual({ ok: true, value: undefined });
+      expect(parseTelegramUserIdInput(' 456789 ')).toEqual({ ok: true, value: 456789 });
+      expect(parseTelegramUserIdInput('999999999999')).toEqual({
+        ok: true,
+        value: 999_999_999_999,
+      });
+
+      for (const bad of ['abc', '123abc', '0', '-5', '12.5', '1e5', '1000000000000', '1735000000000']) {
+        const result = parseTelegramUserIdInput(bad);
+        expect(result.ok, `expected "${bad}" to be rejected`).toBe(false);
+      }
     });
   });
 
@@ -233,6 +296,161 @@ describe('telegramFormatter', () => {
           '',
         ].join('\n'),
       );
+    });
+
+    it('auto-marks Organizers as Paid when matched by playerId, handle-less telegramUserId, structured @handle, or legacy organizerHandles', () => {
+      const pollWithMixedOrganizers: V2Poll = {
+        ...basePoll,
+        options: [{ text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 100, isFallback: false }],
+        rosterPlayers: {
+          manual_org: {
+            playerId: 'manual_org',
+            isManual: true,
+            name: 'Anna Manual Org',
+            optionIds: [0],
+            optionVotedAt: { 0: 1 },
+          },
+          tg_2002: {
+            playerId: 'tg_2002',
+            telegramUserId: 2002,
+            name: 'Boris Handleless Org',
+            optionIds: [0],
+            optionVotedAt: { 0: 2 },
+          },
+          tg_3003: {
+            playerId: 'tg_3003',
+            telegramUserId: 3003,
+            name: 'Cara Handle Org',
+            username: 'Cara_VB',
+            optionIds: [0],
+            optionVotedAt: { 0: 3 },
+          },
+          tg_4004: {
+            playerId: 'tg_4004',
+            telegramUserId: 4004,
+            name: 'Dan Legacy Handle Org',
+            username: 'org_handle',
+            optionIds: [0],
+            optionVotedAt: { 0: 4 },
+          },
+          tg_5005: {
+            playerId: 'tg_5005',
+            telegramUserId: 5005,
+            name: 'Eve Regular Player',
+            username: 'eve_player',
+            optionIds: [0],
+            optionVotedAt: { 0: 5 },
+          },
+        },
+      };
+
+      const calculation = calculatePollRoster(pollWithMixedOrganizers);
+      const draft = buildInitialPaymentSummaryState(calculation, {
+        ...DEFAULT_V2_SETTINGS,
+        organizerHandles: ['org_handle'],
+        organizers: [
+          { playerId: 'manual_org', name: 'Anna Manual Org' },
+          { playerId: 'legacy_2002', name: 'Boris Handleless Org', telegramUserId: 2002 },
+          { playerId: 'manual_cara', name: 'Cara Handle Org', username: '@cara_vb' },
+        ],
+      });
+
+      expect(draft.rows.map((r) => ({ name: r.name, paid: r.paid }))).toEqual([
+        { name: 'Anna Manual Org', paid: true },
+        { name: 'Boris Handleless Org', paid: true },
+        { name: 'Cara Handle Org', paid: true },
+        { name: 'Dan Legacy Handle Org', paid: true },
+        { name: 'Eve Regular Player', paid: false },
+      ]);
+    });
+  });
+
+  describe('isOrganizerPlayer', () => {
+    it('matches by playerId, real telegramUserId, structured @handle, or legacy organizerHandles and ignores synthetic IDs', () => {
+      const settings = {
+        organizerHandles: ['@LegacyOrg'],
+        organizers: [
+          { playerId: 'manual_1', name: 'Manual Org' },
+          { playerId: 'tg_777', name: 'ID Org', telegramUserId: 777 },
+          { playerId: 'manual_handle', name: 'Handle Org', username: 'Cap_VB' },
+          {
+            playerId: 'manual_bad_id',
+            name: 'Synthetic Org',
+            telegramUserId: 1_735_000_000_000,
+          },
+        ],
+      };
+
+      expect(isOrganizerPlayer({ playerId: 'manual_1' }, settings)).toBe(true);
+      expect(isOrganizerPlayer({ playerId: 'other_id', telegramUserId: 777 }, settings)).toBe(true);
+      expect(isOrganizerPlayer({ playerId: 'tg_999', username: '@CAP_VB' }, settings)).toBe(true);
+      expect(isOrganizerPlayer({ playerId: 'tg_888', username: 'legacyorg' }, settings)).toBe(true);
+
+      // Synthetic timestamp IDs (>= 1e12) must never match by telegramUserId
+      expect(
+        isOrganizerPlayer(
+          { playerId: 'other_manual', telegramUserId: 1_735_000_000_000 },
+          settings,
+        ),
+      ).toBe(false);
+
+      // Non-organizer
+      expect(
+        isOrganizerPlayer({ playerId: 'tg_123', telegramUserId: 123, username: 'guest' }, settings),
+      ).toBe(false);
+
+      // Works cleanly when settings.organizers is omitted (legacy settings doc)
+      expect(
+        isOrganizerPlayer({ playerId: 'tg_1', username: 'LEGACYORG' }, { organizerHandles: ['legacyorg'] }),
+      ).toBe(true);
+    });
+  });
+
+  describe('renderPaymentInstructions', () => {
+    it('replaces {zelle} placeholders with trimmed Zelle value (phone or email)', () => {
+      expect(
+        renderPaymentInstructions(
+          'Деньги переводим по Zelle: {zelle}',
+          '  555-010-0000  ',
+          'Fallback instructions',
+        ),
+      ).toBe('Деньги переводим по Zelle: 555-010-0000');
+
+      expect(
+        renderPaymentInstructions(
+          'Zelle {zelle} (confirm {zelle})',
+          'collector@example.com',
+          'Fallback instructions',
+        ),
+      ).toBe('Zelle collector@example.com (confirm collector@example.com)');
+    });
+
+    it('falls back to fallbackInstructions when zelle is missing/blank or template is blank', () => {
+      expect(
+        renderPaymentInstructions(
+          'Деньги переводим по Zelle: {zelle}',
+          undefined,
+          'Static fallback Zelle',
+        ),
+      ).toBe('Static fallback Zelle');
+
+      expect(
+        renderPaymentInstructions(
+          'Деньги переводим по Zelle: {zelle}',
+          '   ',
+          'Static fallback Zelle',
+        ),
+      ).toBe('Static fallback Zelle');
+
+      expect(
+        renderPaymentInstructions('   ', '555-0100', 'Static fallback Zelle'),
+      ).toBe('Static fallback Zelle');
+    });
+
+    it('preserves literal $ characters in Zelle strings without regex replacement distortion', () => {
+      expect(
+        renderPaymentInstructions('Pay: {zelle}', 'pay$&team@example.com', 'Fallback'),
+      ).toBe('Pay: pay$&team@example.com');
     });
   });
 });

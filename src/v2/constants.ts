@@ -10,6 +10,9 @@ export const ALLOWLISTED_EMAILS = [
 
 export const FALLBACK_OPTION_TEXT = "Can't make it ❌";
 
+export const DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE =
+  'Деньги переводим по Zelle: {zelle}';
+
 export const DEFAULT_V2_SETTINGS: V2AppSettings = {
   savedChats: [
     { id: '-1001111111111', label: 'Test chat' },
@@ -20,7 +23,9 @@ export const DEFAULT_V2_SETTINGS: V2AppSettings = {
   courts: ['VB1', 'VB2', 'VB3', 'MS4', 'MS5', 'MS6', 'MS7', 'BBallA', 'BBallB'],
   paymentSummaryTitle: '💰 Summary Payments',
   paymentInstructions: 'Деньги переводим по Zelle: 5550100000',
+  paymentInstructionsTemplate: DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE,
   organizerHandles: ['org_handle'],
+  organizers: [],
   defaultPollQuestion: 'Кто готов закоммититься на зал - голосуем! 🏐',
 };
 

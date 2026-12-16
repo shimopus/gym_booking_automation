@@ -416,4 +416,160 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
     expect(sentSummary.text).toContain('Dan &lt;Guest&gt; &amp; Friend: <b>$33.50</b> ❌');
     expect(sentSummary.text).not.toContain('tg://user?id=manual');
   });
+
+  it('auto-populates Payment Summary instructions from the default Collector Zelle & template, switches Collector (with fallback for no-Zelle Organizer), and preserves manual edits on Publish (#14)', async () => {
+    const user = userEvent.setup();
+    const poll = createStoppedPollFixture({ id: 'poll-collector-14' });
+    const adapters = createInMemoryAdapters({
+      user: ORGANIZER,
+      v2Settings: {
+        ...DEFAULT_V2_SETTINGS,
+        paymentInstructions: 'Fallback static Zelle: 000-0000',
+        paymentInstructionsTemplate: 'Деньги переводим по Zelle: {zelle}',
+        defaultCollectorPlayerId: 'tg_202',
+        organizers: [
+          {
+            playerId: 'tg_101',
+            name: 'Alex Organizer',
+            username: 'alex_vb',
+            telegramUserId: 101,
+            zelle: '555-010-0000',
+          },
+          {
+            playerId: 'tg_202',
+            name: 'Anna Collector',
+            username: 'anna_vb',
+            telegramUserId: 202,
+            zelle: 'anna@volleyball.org',
+          },
+          {
+            playerId: 'manual_3',
+            name: 'Sam NoZelle',
+          },
+        ],
+      },
+      telegramSettings: { tgBotToken: 'bot-token', lastUpdateId: 0 },
+      v2Polls: [poll],
+    });
+
+    render(<V2App adapters={adapters} />);
+
+    await user.click(await screen.findByTestId('poll-card-poll-collector-14'));
+    const dialog = await screen.findByRole('dialog', { name: poll.question });
+
+    // Pre-selected to default Collector (Anna Collector) and auto-populated from template
+    const collectorSelect = within(dialog).getByLabelText(/collector/i);
+    expect(collectorSelect).toHaveValue('tg_202');
+
+    const instructionsInput = within(dialog).getByLabelText(/payment instructions/i);
+    expect(instructionsInput).toHaveValue('Деньги переводим по Zelle: anna@volleyball.org');
+
+    const summaryBubble = within(dialog).getByTestId('payment-summary-preview');
+    expect(summaryBubble).toHaveTextContent('Деньги переводим по Zelle: anna@volleyball.org');
+
+    // Switch Collector to Alex Organizer -> immediately updates input, live preview, and persists draftPaymentInstructions
+    await user.selectOptions(collectorSelect, 'tg_101');
+    expect(instructionsInput).toHaveValue('Деньги переводим по Zelle: 555-010-0000');
+    expect(summaryBubble).toHaveTextContent('Деньги переводим по Zelle: 555-010-0000');
+
+    await waitFor(async () => {
+      const stored = await adapters.store.getV2Poll('poll-collector-14');
+      expect(stored?.draftPaymentInstructions).toBe('Деньги переводим по Zelle: 555-010-0000');
+    });
+
+    // Switch Collector to Sam NoZelle -> gracefully falls back to static settings.paymentInstructions
+    await user.selectOptions(collectorSelect, 'manual_3');
+    expect(instructionsInput).toHaveValue('Fallback static Zelle: 000-0000');
+    expect(summaryBubble).toHaveTextContent('Fallback static Zelle: 000-0000');
+
+    // Switch back to Alex Organizer, then apply a manual inline tweak
+    await user.selectOptions(collectorSelect, 'tg_101');
+    expect(instructionsInput).toHaveValue('Деньги переводим по Zelle: 555-010-0000');
+
+    await user.clear(instructionsInput);
+    await user.type(instructionsInput, 'Zelle 555-010-0000 — add Friday memo');
+    await user.tab();
+
+    await waitFor(async () => {
+      const stored = await adapters.store.getV2Poll('poll-collector-14');
+      expect(stored?.draftPaymentInstructions).toBe('Zelle 555-010-0000 — add Friday memo');
+    });
+    expect(summaryBubble).toHaveTextContent('Zelle 555-010-0000 — add Friday memo');
+
+    // Perform an unrelated roster edit to ensure manual instructions are never clobbered
+    await user.click(
+      within(dialog).getByRole('checkbox', {
+        name: /Include session Thu 12\/17 \| 8PM - 10PM \| VB2/i,
+      }),
+    );
+    expect(instructionsInput).toHaveValue('Zelle 555-010-0000 — add Friday memo');
+
+    // Publish & Finalize -> custom edited text is sent verbatim to Telegram
+    await user.click(within(dialog).getByRole('button', { name: /Publish & Finalize/i }));
+
+    await waitFor(() => {
+      expect(adapters.controls.getSentMessages()).toHaveLength(2);
+    });
+    const sentSummary = adapters.controls.getSentMessages()[1];
+    expect(sentSummary.text).toContain('Zelle 555-010-0000 — add Friday memo');
+    expect(sentSummary.text).not.toContain('anna@volleyball.org');
+  });
+
+  it('defaults Collector to the first Organizer with Zelle when no default is set, and omits Collector selector for legacy settings without Zelle (#14)', async () => {
+    const user = userEvent.setup();
+    const pollWithZelle = createStoppedPollFixture({ id: 'poll-first-zelle' });
+    const adaptersWithZelle = createInMemoryAdapters({
+      user: ORGANIZER,
+      v2Settings: {
+        ...DEFAULT_V2_SETTINGS,
+        paymentInstructions: 'Fallback Zelle',
+        organizers: [
+          { playerId: 'manual_no_zelle', name: 'No Zelle Org' },
+          { playerId: 'tg_first_zelle', name: 'First Zelle Org', zelle: '555-0199' },
+        ],
+      },
+      telegramSettings: { tgBotToken: 'bot-token', lastUpdateId: 0 },
+      v2Polls: [pollWithZelle],
+    });
+
+    const { unmount } = render(<V2App adapters={adaptersWithZelle} />);
+    await user.click(await screen.findByTestId('poll-card-poll-first-zelle'));
+    const dialog1 = await screen.findByRole('dialog', { name: pollWithZelle.question });
+
+    expect(within(dialog1).getByLabelText(/collector/i)).toHaveValue('tg_first_zelle');
+    expect(within(dialog1).getByLabelText(/payment instructions/i)).toHaveValue(
+      'Деньги переводим по Zelle: 555-0199',
+    );
+    unmount();
+
+    // Legacy v2Settings/app document without paymentInstructionsTemplate, organizers, or defaultCollectorPlayerId
+    const pollLegacy = createStoppedPollFixture({ id: 'poll-legacy-settings' });
+    const adaptersLegacy = createInMemoryAdapters({
+      user: ORGANIZER,
+      v2Settings: {
+        savedChats: [{ id: '-1002222222222', label: 'Main' }],
+        activeChatId: '-1002222222222',
+        defaultHourlyRate: 110,
+        courts: ['VB1'],
+        paymentSummaryTitle: '💰 Summary Payments',
+        paymentInstructions: 'Деньги переводим по Zelle: 5550100000',
+        organizerHandles: ['org_handle'],
+        defaultPollQuestion: 'Play?',
+      },
+      telegramSettings: { tgBotToken: 'bot-token', lastUpdateId: 0 },
+      v2Polls: [pollLegacy],
+    });
+
+    render(<V2App adapters={adaptersLegacy} />);
+    await user.click(await screen.findByTestId('poll-card-poll-legacy-settings'));
+    const dialog2 = await screen.findByRole('dialog', { name: pollLegacy.question });
+
+    expect(within(dialog2).queryByLabelText(/collector/i)).not.toBeInTheDocument();
+    expect(within(dialog2).getByLabelText(/payment instructions/i)).toHaveValue(
+      'Деньги переводим по Zelle: 5550100000',
+    );
+    expect(within(dialog2).getByTestId('payment-summary-preview')).toHaveTextContent(
+      'Деньги переводим по Zelle: 5550100000',
+    );
+  });
 });
