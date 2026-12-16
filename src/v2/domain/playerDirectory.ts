@@ -35,6 +35,33 @@ export interface CreateManualPlayerResult {
   isNew: boolean;
 }
 
+export interface EditPlayerInput {
+  name: string;
+  username?: string;
+  telegramUserId?: number;
+}
+
+export type PlayerCollisionReason = 'telegramUserId' | 'username';
+
+export interface PlayerEditCollision {
+  player: Player;
+  reasons: PlayerCollisionReason[];
+}
+
+export interface PlayerDirectoryMutationPlan {
+  upsert: Player;
+  deleteIds: string[];
+}
+
+export type PlanPlayerEditResult =
+  | { status: 'unchanged'; player: Player }
+  | { status: 'ready'; plan: PlayerDirectoryMutationPlan }
+  | {
+      status: 'collision';
+      collisions: PlayerEditCollision[];
+      mergePlan: PlayerDirectoryMutationPlan;
+    };
+
 let manualIdCounter = 0;
 
 function generateManualSuffix(now: number): string {
@@ -105,11 +132,22 @@ export function planTelegramVoterReconciliation(
       manualByHandle.delete(normalizedHandle);
     }
 
+    const customManualMatch = !existing
+      ? matchedManuals.find((manual) => manual.customName === true)
+      : undefined;
+    const preserveCustomName = existing?.customName === true || customManualMatch !== undefined;
+    const resolvedName =
+      existing?.customName === true
+        ? existing.name
+        : customManualMatch
+          ? customManualMatch.name
+          : cleanedName;
+
     const existingUsername = stripLeadingAt(existing?.username);
     const needsUpsert =
       !existing ||
       existing.telegramUserId !== candidate.telegramUserId ||
-      existing.name !== cleanedName ||
+      existing.name !== resolvedName ||
       existingUsername !== cleanedUsername ||
       matchedManuals.length > 0;
 
@@ -128,8 +166,9 @@ export function planTelegramVoterReconciliation(
     const nextPlayer: Player = {
       id,
       telegramUserId: candidate.telegramUserId,
-      name: cleanedName,
+      name: resolvedName,
       ...(cleanedUsername ? { username: cleanedUsername } : {}),
+      ...(preserveCustomName ? { customName: true } : {}),
       createdAt: earliestCreatedAt,
       updatedAt: now,
     };
@@ -234,6 +273,183 @@ export function createManualPlayerRecord(
   };
 
   return { player, isNew: true };
+}
+
+/**
+ * Plans an organizer-initiated edit to a Player in the Central Player Directory (`v2Players`):
+ * - Validates name and optional `telegramUserId` (read-only on Telegram-backed Players).
+ * - Sets `customName: true` when the organizer explicitly changes the Player's display name.
+ * - Promotes `manual_*` Players to canonical `tg_<id>` (deleting the old doc) when a valid
+ *   `telegramUserId` is added.
+ * - Detects `@handle` / `telegramUserId` collisions with other Players and returns a canonical
+ *   merge plan (preserving `tg_<id>` when either is Telegram-backed and earliest `createdAt`).
+ */
+export function planPlayerEdit(
+  target: Player,
+  input: EditPlayerInput,
+  existingPlayers: readonly Player[],
+  now: number = Date.now(),
+): PlanPlayerEditResult {
+  const cleanedName = input.name.trim();
+  if (!cleanedName) {
+    throw new Error('Player name is required.');
+  }
+
+  const targetIsTelegram = isRealTelegramUserId(target.telegramUserId);
+  let nextTelegramUserId: number | undefined;
+  if (targetIsTelegram) {
+    if (input.telegramUserId !== undefined && input.telegramUserId !== target.telegramUserId) {
+      throw new Error('Telegram User ID cannot be changed for a Telegram-backed Player.');
+    }
+    nextTelegramUserId = target.telegramUserId;
+  } else if (input.telegramUserId !== undefined) {
+    if (!isRealTelegramUserId(input.telegramUserId)) {
+      throw new Error(INVALID_TELEGRAM_USER_ID_MESSAGE);
+    }
+    nextTelegramUserId = input.telegramUserId;
+  }
+
+  const cleanedUsername = stripLeadingAt(input.username);
+  const normalizedHandle = cleanedUsername ? normalizeHandle(cleanedUsername) : '';
+  const existingUsername = stripLeadingAt(target.username);
+  const nameChanged = cleanedName !== target.name;
+
+  const collisions: PlayerEditCollision[] = [];
+  for (const other of existingPlayers) {
+    if (other.id === target.id) continue;
+    const reasons: PlayerCollisionReason[] = [];
+    if (
+      nextTelegramUserId !== undefined &&
+      (other.telegramUserId === nextTelegramUserId ||
+        other.id === telegramPlayerId(nextTelegramUserId))
+    ) {
+      reasons.push('telegramUserId');
+    }
+    if (
+      normalizedHandle.length > 0 &&
+      other.username &&
+      normalizeHandle(other.username) === normalizedHandle
+    ) {
+      reasons.push('username');
+    }
+    if (reasons.length > 0) {
+      collisions.push({ player: other, reasons });
+    }
+  }
+
+  if (collisions.length > 0) {
+    const collidingTelegramPlayer = collisions.find((c) =>
+      isRealTelegramUserId(c.player.telegramUserId),
+    )?.player;
+    const canonicalTelegramUserId =
+      nextTelegramUserId ?? collidingTelegramPlayer?.telegramUserId;
+    const upsertId =
+      canonicalTelegramUserId !== undefined
+        ? telegramPlayerId(canonicalTelegramUserId)
+        : target.id;
+
+    const canonicalExisting =
+      target.id === upsertId
+        ? target
+        : collisions.find((c) => c.player.id === upsertId)?.player;
+
+    const canonicalHandle = stripLeadingAt(canonicalExisting?.username);
+    const fallbackCollisionHandle =
+      canonicalHandle ||
+      collisions
+        .map((c) => stripLeadingAt(c.player.username))
+        .find((h): h is string => Boolean(h)) ||
+      '';
+    const mergedUsername =
+      cleanedUsername &&
+      canonicalHandle &&
+      normalizeHandle(canonicalHandle) === normalizedHandle
+        ? canonicalHandle
+        : cleanedUsername || fallbackCollisionHandle;
+    const mergedCustomName =
+      nameChanged ||
+      target.customName === true ||
+      (canonicalExisting !== undefined && cleanedName !== canonicalExisting.name);
+
+    const createdAtCandidates = [
+      target.createdAt,
+      ...collisions.map((c) => c.player.createdAt),
+      now,
+    ].filter((val): val is number => typeof val === 'number' && Number.isFinite(val));
+    const earliestCreatedAt = Math.min(...createdAtCandidates);
+
+    const deleteIdSet = new Set<string>();
+    for (const candidateId of [target.id, ...collisions.map((c) => c.player.id)]) {
+      if (candidateId !== upsertId) {
+        deleteIdSet.add(candidateId);
+      }
+    }
+
+    const upsert: Player = {
+      id: upsertId,
+      ...(canonicalTelegramUserId !== undefined
+        ? { telegramUserId: canonicalTelegramUserId }
+        : {}),
+      name: cleanedName,
+      ...(mergedUsername ? { username: mergedUsername } : {}),
+      ...(mergedCustomName ? { customName: true } : {}),
+      createdAt: earliestCreatedAt,
+      updatedAt: now,
+    };
+
+    return {
+      status: 'collision',
+      collisions,
+      mergePlan: {
+        upsert,
+        deleteIds: Array.from(deleteIdSet),
+      },
+    };
+  }
+
+  const nextId =
+    nextTelegramUserId !== undefined ? telegramPlayerId(nextTelegramUserId) : target.id;
+  if (
+    nextId === target.id &&
+    nextTelegramUserId === target.telegramUserId &&
+    cleanedName === target.name &&
+    cleanedUsername === existingUsername
+  ) {
+    return { status: 'unchanged', player: target };
+  }
+
+  const nextCustomName = nameChanged || target.customName === true;
+  const upsert: Player = {
+    id: nextId,
+    ...(nextTelegramUserId !== undefined ? { telegramUserId: nextTelegramUserId } : {}),
+    name: cleanedName,
+    ...(cleanedUsername ? { username: cleanedUsername } : {}),
+    ...(nextCustomName ? { customName: true } : {}),
+    createdAt: target.createdAt,
+    updatedAt: now,
+  };
+
+  return {
+    status: 'ready',
+    plan: {
+      upsert,
+      deleteIds: nextId !== target.id ? [target.id] : [],
+    },
+  };
+}
+
+/**
+ * Persists a single directory edit/promotion/merge plan against `StoreAuthAdapter`:
+ * saves the canonical record first, then removes any superseded duplicate documents.
+ */
+export async function applyPlayerMutationPlan(
+  store: Pick<StoreAuthAdapter, 'saveV2Player' | 'deleteV2Player'>,
+  plan: PlayerDirectoryMutationPlan,
+): Promise<void> {
+  await store.saveV2Player(plan.upsert);
+  for (const deleteId of plan.deleteIds) {
+    await store.deleteV2Player(deleteId);
+  }
 }
 
 /**
