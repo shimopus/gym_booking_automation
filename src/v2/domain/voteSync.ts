@@ -35,6 +35,12 @@ export type StopAndSnapshotPollResult =
   | { ok: true; poll: V2Poll }
   | { ok: false; error: string };
 
+export interface VoteSyncControllerOptions {
+  now?: () => number;
+  /** Invoked with newly fetched `poll_answer` updates belonging to known `v2Polls` after persistence. */
+  onPollAnswerUpdates?: (updates: TelegramUpdate[]) => void;
+}
+
 export interface StopAndSnapshotPollOptions {
   syncController?: VoteSyncController;
   knownPolls?: readonly V2Poll[];
@@ -82,6 +88,7 @@ async function runPaginatedSync(
   knownPolls: readonly V2Poll[],
   now: () => number,
   skipAutoClosePollIds?: ReadonlySet<string>,
+  onPollAnswerUpdates?: (updates: TelegramUpdate[]) => void,
 ): Promise<VoteSyncResult> {
   const telegramSettings = await adapters.store.getTelegramSettings();
   const botToken = telegramSettings.tgBotToken.trim();
@@ -97,6 +104,7 @@ async function runPaginatedSync(
   let fetchedCount = 0;
   const externallyClosedCandidateIds = new Set<string>();
 
+  const knownPollIds = new Set(knownPolls.map((poll) => poll.id));
   const knownLivePollsById = new Map<string, V2Poll>();
   for (const poll of knownPolls) {
     if (poll.stage === 'live') {
@@ -145,8 +153,12 @@ async function runPaginatedSync(
     currentLastUpdateId = await adapters.store.advanceLastUpdateId(pageMaxUpdateId);
     fetchedCount += batch.length;
 
-    // Only react to updates belonging to known Live polls in v2Polls; ignore unknown external polls.
+    // Only react to updates belonging to known polls in v2Polls; ignore unknown external polls.
+    const pagePollAnswers: TelegramUpdate[] = [];
     for (const update of batch) {
+      if (update.poll_answer && knownPollIds.has(update.poll_answer.poll_id)) {
+        pagePollAnswers.push(update);
+      }
       if (
         update.poll?.is_closed &&
         knownLivePollsById.has(update.poll.id) &&
@@ -154,6 +166,10 @@ async function runPaginatedSync(
       ) {
         externallyClosedCandidateIds.add(update.poll.id);
       }
+    }
+
+    if (pagePollAnswers.length > 0 && onPollAnswerUpdates) {
+      onPollAnswerUpdates(pagePollAnswers);
     }
 
     if (batch.length < GET_UPDATES_PAGE_LIMIT) {
@@ -184,9 +200,10 @@ async function runPaginatedSync(
  */
 export function createVoteSyncController(
   adapters: RuntimeAdapters,
-  options?: { now?: () => number },
+  options?: VoteSyncControllerOptions,
 ): VoteSyncController {
   const now = options?.now ?? (() => Date.now());
+  const onPollAnswerUpdates = options?.onPollAnswerUpdates;
   let inFlightPromise: Promise<VoteSyncResult> | null = null;
 
   const syncUpdates = async (
@@ -209,6 +226,7 @@ export function createVoteSyncController(
       knownPolls,
       now,
       syncOptions?.skipAutoClosePollIds,
+      onPollAnswerUpdates,
     );
     inFlightPromise = promise;
 

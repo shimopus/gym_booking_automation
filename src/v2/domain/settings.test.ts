@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_V2_SETTINGS, normalizeHandle } from '../constants';
-import { normalizeHandles, reorderList, resolveV2Settings } from './settings';
+import type { V2AppSettings } from '../types';
+import {
+  normalizeHandles,
+  reorderList,
+  resolveDefaultCollector,
+  resolveDefaultPaymentInstructions,
+  resolveV2Settings,
+} from './settings';
 
 describe('settings domain helpers', () => {
   describe('normalizeHandle', () => {
@@ -55,9 +62,12 @@ describe('settings domain helpers', () => {
         courts: ['VB1', 'VB2', 'VB3', 'MS4', 'MS5', 'MS6', 'MS7', 'BBallA', 'BBallB'],
         paymentSummaryTitle: '💰 Summary Payments',
         paymentInstructions: 'Деньги переводим по Zelle: 6692045921',
+        paymentInstructionsTemplate: 'Деньги переводим по Zelle: {zelle}',
         organizerHandles: ['shimopus'],
+        organizers: [],
         defaultPollQuestion: 'Кто готов закоммититься на зал - голосуем! 🏐',
       });
+      expect('defaultCollectorPlayerId' in resolved).toBe(false);
       // Must return fresh copies so callers cannot mutate DEFAULT_V2_SETTINGS
       resolved.courts.push('EXTRA');
       expect(DEFAULT_V2_SETTINGS.courts).not.toContain('EXTRA');
@@ -88,6 +98,151 @@ describe('settings domain helpers', () => {
       });
 
       expect(resolved.activeChatId).toBe('');
+    });
+
+    it('sanitizes, deduplicates, and omits empty optional fields on structured organizers while keeping legacy organizerHandles intact', () => {
+      const resolved = resolveV2Settings({
+        organizerHandles: ['@Shimopus'],
+        organizers: [
+          {
+            playerId: ' tg_101 ',
+            name: '  Alex Organizer  ',
+            username: ' @@Alex_VB ',
+            telegramUserId: 101,
+            zelle: '  555-0100  ',
+          },
+          {
+            playerId: 'tg_101',
+            name: 'Duplicate Should Be Ignored',
+            telegramUserId: 101,
+          },
+          {
+            playerId: 'tg_202',
+            name: 'Handleless Org',
+            username: '  @@@ ',
+            telegramUserId: 202,
+            zelle: '   ',
+          },
+          {
+            playerId: 'manual_1',
+            name: 'Manual With Synthetic ID',
+            telegramUserId: 1_700_000_000_000,
+          },
+          {
+            playerId: '  ',
+            name: 'Missing ID',
+          },
+          {
+            playerId: 'manual_2',
+            name: '   ',
+          },
+        ],
+      });
+
+      expect(resolved.organizerHandles).toEqual(['shimopus']);
+      expect(resolved.organizers).toEqual([
+        {
+          playerId: 'tg_101',
+          name: 'Alex Organizer',
+          username: 'Alex_VB',
+          telegramUserId: 101,
+          zelle: '555-0100',
+        },
+        {
+          playerId: 'tg_202',
+          name: 'Handleless Org',
+          telegramUserId: 202,
+        },
+        {
+          playerId: 'manual_1',
+          name: 'Manual With Synthetic ID',
+        },
+      ]);
+
+      // Verify optional fields are truly omitted rather than set to undefined
+      expect('username' in resolved.organizers![1]).toBe(false);
+      expect('zelle' in resolved.organizers![1]).toBe(false);
+      expect('telegramUserId' in resolved.organizers![2]).toBe(false);
+    });
+
+    it('resolves paymentInstructionsTemplate and defaultCollectorPlayerId while dropping stale or blank defaultCollectorPlayerId', () => {
+      const resolvedValid = resolveV2Settings({
+        paymentInstructionsTemplate: 'Send via Zelle to {zelle}',
+        defaultCollectorPlayerId: ' tg_202 ',
+        organizers: [
+          { playerId: 'tg_101', name: 'Alex', zelle: '555-0100' },
+          { playerId: 'tg_202', name: 'Anna', zelle: 'anna@example.com' },
+        ],
+      });
+      expect(resolvedValid.paymentInstructionsTemplate).toBe('Send via Zelle to {zelle}');
+      expect(resolvedValid.defaultCollectorPlayerId).toBe('tg_202');
+
+      const resolvedStale = resolveV2Settings({
+        defaultCollectorPlayerId: 'tg_missing',
+        organizers: [{ playerId: 'tg_101', name: 'Alex', zelle: '555-0100' }],
+      });
+      expect('defaultCollectorPlayerId' in resolvedStale).toBe(false);
+      expect(resolvedStale.paymentInstructionsTemplate).toBe(
+        'Деньги переводим по Zelle: {zelle}',
+      );
+    });
+  });
+
+  describe('resolveDefaultCollector & resolveDefaultPaymentInstructions', () => {
+    it('selects defaultCollectorPlayerId when present, else first Organizer with Zelle', () => {
+      const settingsWithDefault = resolveV2Settings({
+        paymentInstructions: 'Legacy Zelle: 000',
+        paymentInstructionsTemplate: 'Zelle: {zelle}',
+        defaultCollectorPlayerId: 'tg_2',
+        organizers: [
+          { playerId: 'tg_1', name: 'Alice', zelle: '111-111-1111' },
+          { playerId: 'tg_2', name: 'Bob', zelle: 'bob@example.com' },
+        ],
+      });
+      expect(resolveDefaultCollector(settingsWithDefault)?.playerId).toBe('tg_2');
+      expect(resolveDefaultPaymentInstructions(settingsWithDefault)).toBe(
+        'Zelle: bob@example.com',
+      );
+
+      const settingsAutoFirst = resolveV2Settings({
+        paymentInstructions: 'Legacy Zelle: 000',
+        paymentInstructionsTemplate: 'Zelle: {zelle}',
+        organizers: [
+          { playerId: 'tg_0', name: 'NoZelle Org' },
+          { playerId: 'tg_1', name: 'Alice', zelle: '111-111-1111' },
+          { playerId: 'tg_2', name: 'Bob', zelle: 'bob@example.com' },
+        ],
+      });
+      expect(resolveDefaultCollector(settingsAutoFirst)?.playerId).toBe('tg_1');
+      expect(resolveDefaultPaymentInstructions(settingsAutoFirst)).toBe('Zelle: 111-111-1111');
+    });
+
+    it('falls back to static paymentInstructions when default collector has no Zelle or legacy settings omit template/organizers', () => {
+      const collectorWithoutZelle = resolveV2Settings({
+        paymentInstructions: 'Fallback Zelle 999',
+        paymentInstructionsTemplate: 'Zelle: {zelle}',
+        defaultCollectorPlayerId: 'tg_0',
+        organizers: [
+          { playerId: 'tg_0', name: 'NoZelle Org' },
+          { playerId: 'tg_1', name: 'Alice', zelle: '111-111-1111' },
+        ],
+      });
+      expect(resolveDefaultCollector(collectorWithoutZelle)?.playerId).toBe('tg_0');
+      expect(resolveDefaultPaymentInstructions(collectorWithoutZelle)).toBe(
+        'Fallback Zelle 999',
+      );
+
+      // Legacy v2Settings/app document without paymentInstructionsTemplate, organizers, or defaultCollectorPlayerId
+      const legacyDoc: Pick<
+        V2AppSettings,
+        'paymentInstructions' | 'paymentInstructionsTemplate' | 'organizers' | 'defaultCollectorPlayerId'
+      > = {
+        paymentInstructions: 'Деньги переводим по Zelle: 6692045921',
+      };
+      expect(resolveDefaultCollector(legacyDoc)).toBeUndefined();
+      expect(resolveDefaultPaymentInstructions(legacyDoc)).toBe(
+        'Деньги переводим по Zelle: 6692045921',
+      );
     });
   });
 });

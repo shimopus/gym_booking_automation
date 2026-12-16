@@ -540,4 +540,205 @@ describe('V2App — Central Player Directory & Unified Post-Stop Roster Preparat
       expect(within(costSummary).getByText(/Total to collect: \$126\.00/)).toBeInTheDocument();
     });
   });
+
+  it('supports optional Telegram User ID for manual Players in PlayerPicker (validation, search, tg_<id> storage, reuse, Telegram HTML links, and future vote reconciliation)', async () => {
+    const user = userEvent.setup();
+    const stoppedPoll: V2Poll = {
+      id: 'poll-manual-tgid',
+      messageId: 500,
+      chatId: '-5037930746',
+      question: 'Manual Telegram ID Game',
+      options: [
+        { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 90, isFallback: false },
+        { text: 'Thu 12/17 | 8PM - 10PM | VB2', courtPrice: 60, isFallback: false },
+      ],
+      createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
+      stage: 'stopped',
+      stoppedAt: Date.UTC(2026, 11, 10, 15, 0, 0),
+      archived: false,
+      rosterPlayers: {
+        tg_1: {
+          playerId: 'tg_1',
+          telegramUserId: 1,
+          name: 'Alice',
+          username: 'alice',
+          optionIds: [0],
+          optionVotedAt: { 0: 1 },
+        },
+      },
+      sessionPlayerOrder: { 0: ['tg_1'] },
+    };
+
+    const livePoll: V2Poll = {
+      id: 'poll-future-vote',
+      messageId: 501,
+      chatId: '-5037930746',
+      question: 'Future Vote Poll',
+      options: [{ text: 'Sat 12/19 | 8PM - 10PM | VB1', courtPrice: 90, isFallback: false }],
+      createdAt: Date.UTC(2026, 11, 11, 12, 0, 0),
+      stage: 'live',
+      archived: false,
+    };
+
+    const adapters = createInMemoryAdapters({
+      user: ORGANIZER,
+      telegramSettings: { tgBotToken: 'test-token', lastUpdateId: 0 },
+      v2Polls: [stoppedPoll, livePoll],
+      v2Players: [
+        {
+          id: 'tg_555444',
+          telegramUserId: 555444,
+          name: 'Existing Handleless',
+          createdAt: 100,
+          updatedAt: 100,
+        },
+      ],
+    });
+
+    let latestPlayers: Player[] = [];
+    const unsubPlayers = adapters.store.subscribeV2Players((list) => {
+      latestPlayers = list;
+    });
+
+    render(<V2App adapters={adapters} />);
+
+    await user.click(await screen.findByTestId('poll-card-poll-manual-tgid'));
+    const dialog = screen.getByRole('dialog');
+    const session0 = within(dialog).getByTestId('stopped-session-0');
+
+    // Open PlayerPicker on Session 0 (note: Picker must not use a nested <form>)
+    await user.click(within(session0).getByRole('button', { name: /add player to tue 12\/15/i }));
+    const picker = within(session0).getByTestId('player-picker');
+    expect(picker.querySelector('form')).toBeNull();
+
+    // 1. Search by Telegram User ID prefix finds handle-less directory Player and displays ID clearly
+    const searchInput = within(picker).getByLabelText(/search players/i);
+    await user.type(searchInput, '5554');
+    const dirSection = within(picker).getByTestId('picker-directory');
+    const existingBtn = within(dirSection).getByRole('button', { name: /Existing Handleless/i });
+    expect(existingBtn).toHaveTextContent('555444');
+    await user.clear(searchInput);
+
+    // 2. Reject invalid Telegram User IDs with clear inline validation error (never saves)
+    const nameInput = within(picker).getByLabelText(/manual player name/i);
+    const handleInput = within(picker).getByLabelText(/manual player handle/i);
+    const tgIdInput = within(picker).getByLabelText(/manual player telegram user id/i);
+    const addButton = within(picker).getByRole('button', { name: /add manual player/i });
+
+    for (const invalidId of ['abc', '0', '-42', '12.5', '1000000000000']) {
+      await user.clear(nameInput);
+      await user.clear(tgIdInput);
+      await user.type(nameInput, 'Invalid Guest');
+      await user.type(tgIdInput, invalidId);
+      await user.click(addButton);
+
+      const alert = within(picker).getByRole('alert');
+      expect(alert).toHaveTextContent(/Telegram User ID/i);
+      expect(latestPlayers.some((p) => p.name === 'Invalid Guest')).toBe(false);
+    }
+
+    // 3. Create manual Player with valid Telegram User ID (and no @handle) -> saved under tg_<id>
+    await user.clear(nameInput);
+    await user.clear(tgIdInput);
+    await user.type(nameInput, 'Igor <NoHandle>');
+    await user.type(tgIdInput, '789012');
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => {
+      const saved = latestPlayers.find((p) => p.id === 'tg_789012');
+      expect(saved).toMatchObject({
+        id: 'tg_789012',
+        telegramUserId: 789012,
+        name: 'Igor <NoHandle>',
+      });
+      expect('username' in (saved ?? {})).toBe(false);
+    });
+
+    // 4. Create manual Player with BOTH @handle and Telegram User ID -> saved under tg_<id>, Telegram prefers Name (@handle)
+    await user.type(nameInput, 'Kate Both');
+    await user.type(handleInput, '@kate_vb');
+    await user.type(tgIdInput, '345678');
+    await user.click(addButton);
+
+    await waitFor(() => {
+      expect(latestPlayers.find((p) => p.id === 'tg_345678')).toMatchObject({
+        id: 'tg_345678',
+        telegramUserId: 345678,
+        name: 'Kate Both',
+        username: 'kate_vb',
+      });
+    });
+
+    // 5. Attempting to create a manual Player with an already-existing Telegram User ID (555444) reuses Existing Handleless without duplicate
+    const countBeforeReuse = latestPlayers.length;
+    await user.type(nameInput, 'Duplicate Name');
+    await user.type(tgIdInput, '555444');
+    await user.click(addButton);
+
+    await waitFor(() => {
+      const chips = within(session0).getAllByTestId('roster-player-chip');
+      expect(chips.some((chip) => chip.getAttribute('data-player-id') === 'tg_555444')).toBe(true);
+    });
+    expect(latestPlayers).toHaveLength(countBeforeReuse);
+    expect(latestPlayers.filter((p) => p.telegramUserId === 555444)).toHaveLength(1);
+
+    // Exclude Session 1 (empty) so Session 0 (4 players) can publish cleanly
+    const session1 = within(dialog).getByTestId('stopped-session-1');
+    await user.click(within(session1).getByRole('checkbox', { name: /include session/i }));
+
+    // Verify Live Lineup & Payment Summary previews show link styling for handle-less Igor & Existing Handleless
+    const lineupPreview = within(dialog).getByTestId('lineup-preview-0');
+    const igorLineupSpan = within(lineupPreview).getByText('Igor <NoHandle>');
+    expect(igorLineupSpan.className).toContain('underline');
+
+    const summaryPreview = within(dialog).getByTestId('payment-summary-preview');
+    const igorSummarySpan = within(summaryPreview).getByText('Igor <NoHandle>');
+    expect(igorSummarySpan.className).toContain('underline');
+
+    // Publish & Finalize -> verify sent Telegram HTML has <a href="tg://user?id=..."> for handle-less manual Players and Name (@handle) for Kate Both
+    await user.click(within(dialog).getByRole('button', { name: /Publish & Finalize/i }));
+
+    await waitFor(() => {
+      expect(adapters.controls.getSentMessages()).toHaveLength(2);
+    });
+
+    const [lineupMsg, summaryMsg] = adapters.controls.getSentMessages();
+    expect(lineupMsg.text).toContain('<a href="tg://user?id=789012">Igor &lt;NoHandle&gt;</a>');
+    expect(lineupMsg.text).toContain('<a href="tg://user?id=555444">Existing Handleless</a>');
+    expect(lineupMsg.text).toContain('Kate Both (@kate_vb)');
+    expect(lineupMsg.text).not.toContain('tg://user?id=345678');
+
+    expect(summaryMsg.text).toContain(
+      '<a href="tg://user?id=789012">Igor &lt;NoHandle&gt;</a>: <b>$22.50</b> ❌',
+    );
+    expect(summaryMsg.text).toContain(
+      '<a href="tg://user?id=555444">Existing Handleless</a>: <b>$22.50</b> ❌',
+    );
+    expect(summaryMsg.text).toContain('Kate Both (@kate_vb): <b>$22.50</b> ❌');
+
+    // 6. Later Telegram poll vote from user 789012 reconciles cleanly into the same tg_789012 record without duplicates
+    await user.click(within(dialog).getByRole('button', { name: /close/i }));
+    adapters.controls.enqueueTelegramUpdate({
+      update_id: 99,
+      poll_answer: {
+        poll_id: livePoll.id,
+        user: { id: 789012, first_name: 'Igor', last_name: 'Real', username: 'igor_real' },
+        option_ids: [0],
+      },
+    });
+    await user.click(screen.getByRole('button', { name: /refresh/i }));
+
+    await waitFor(() => {
+      const matching = latestPlayers.filter((p) => p.telegramUserId === 789012);
+      expect(matching).toHaveLength(1);
+      expect(matching[0]).toMatchObject({
+        id: 'tg_789012',
+        telegramUserId: 789012,
+        name: 'Igor Real',
+        username: 'igor_real',
+      });
+    });
+
+    unsubPlayers();
+  });
 });

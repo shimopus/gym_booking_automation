@@ -43,3 +43,7 @@ _Avoid_: Voter (for directory records), participant, user, walk-in
 **Central Player Directory**:
 The shared directory of known Players available for search and reuse across Sessions, polls, and payment entries.
 _Avoid_: Contact list, user list
+
+**Organizer**:
+A Player designated in Settings who runs games, is automatically marked Paid in generated Payment Summaries, and may serve as the Collector receiving court-cost payments (e.g., via Zelle).
+_Avoid_: Admin, host, organizer handle

@@ -591,4 +591,102 @@ describe('V2App — Live Payment Tracker (#10)', () => {
     });
     expect(adapters.controls.getSentMessages()[0].text).toContain('<b>💰 Retried Header</b>');
   });
+
+  it('supports adding manual Players with Telegram User ID and inline-editing row Telegram User IDs (blur/Enter, Escape revert, validation, unchanged skip, strict v2Players isolation)', async () => {
+    const user = userEvent.setup();
+    const { adapters, poll } = await createSeededFinalizedWorkspace();
+
+    let editCallCount = 0;
+    const originalEdit = adapters.telegram.editMessageText;
+    adapters.telegram.editMessageText = async (params) => {
+      editCallCount += 1;
+      return originalEdit(params);
+    };
+
+    render(<V2App adapters={adapters} />);
+
+    await user.click(await screen.findByTestId('poll-card-poll-finalized-e2e'));
+    const dialog = await screen.findByRole('dialog', { name: poll.question });
+
+    // 1. Focus & blur unchanged Telegram User ID on Bob (202) -> MUST skip Telegram API calls
+    const bobTgIdInput = within(dialog).getByTestId('payment-row-tgid-tg_202');
+    expect(bobTgIdInput).toHaveValue('202');
+    await user.click(bobTgIdInput);
+    await user.tab();
+    expect(editCallCount).toBe(0);
+
+    // 2. Typing an invalid Telegram User ID surfaces inline validation, skips Telegram, and Escape reverts without closing modal
+    await user.clear(bobTgIdInput);
+    await user.type(bobTgIdInput, '1000000000000');
+    await user.keyboard('{Enter}');
+    const bobRow = within(dialog).getByTestId('payment-row-tg_202');
+    expect(within(bobRow).getByRole('alert')).toHaveTextContent(/Telegram User ID/i);
+    expect(editCallCount).toBe(0);
+
+    await user.click(bobTgIdInput);
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: poll.question })).toBeInTheDocument();
+    expect(bobTgIdInput).toHaveValue('202');
+    expect(within(bobRow).queryByRole('alert')).not.toBeInTheDocument();
+
+    // 3. Update Bob's Telegram User ID on Enter -> commits transactionally and updates Telegram HTML link
+    await user.clear(bobTgIdInput);
+    await user.type(bobTgIdInput, '909090');
+    expect(editCallCount).toBe(0);
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => {
+      expect(editCallCount).toBe(1);
+    });
+    expect(adapters.controls.getSentMessages()[0].text).toContain(
+      '<a href="tg://user?id=909090">Bob &amp; Co</a>: <b>$30.00</b> ❌',
+    );
+    expect(adapters.controls.getSentMessages()[0].text).not.toContain('tg://user?id=202');
+
+    // 4. Clear Bob's Telegram User ID on blur -> reverts to plain name in Telegram HTML
+    await user.clear(bobTgIdInput);
+    await user.tab();
+
+    await waitFor(() => {
+      expect(editCallCount).toBe(2);
+    });
+    expect(adapters.controls.getSentMessages()[0].text).toContain('Bob &amp; Co: <b>$30.00</b> ❌');
+    expect(adapters.controls.getSentMessages()[0].text).not.toContain('tg://user?id=909090');
+
+    // 5. Strict isolation: v2Players Bob record still has telegramUserId: 202, and other rows' amounts are untouched
+    let latestPlayers: Player[] = [];
+    const unsubPlayers = adapters.store.subscribeV2Players((list) => {
+      latestPlayers = list;
+    });
+    expect(latestPlayers.find((p) => p.id === 'tg_202')?.telegramUserId).toBe(202);
+    expect(adapters.controls.getSentMessages()[0].text).toContain('Alice &lt;Ace&gt; (@alice): <b>$25.00</b> ❌');
+    expect(adapters.controls.getSentMessages()[0].text).toContain('Zoe Organizer (@shimopus): <b>$25.00</b> ✅');
+
+    // 6. Add a new manual Player with a numeric Telegram User ID (and no @handle) in Payment Tracker
+    await user.click(within(dialog).getByRole('button', { name: /Add Player/i }));
+    const initialAmountInput = within(dialog).getByLabelText(/Initial amount for added Player/i);
+    await user.clear(initialAmountInput);
+    await user.type(initialAmountInput, '18');
+
+    const picker = within(dialog).getByTestId('player-picker');
+    await user.type(within(picker).getByLabelText(/Manual Player name/i), 'Viktor <Sub>');
+    await user.type(within(picker).getByLabelText(/Manual Player Telegram User ID/i), '612345');
+    await user.click(within(picker).getByRole('button', { name: /^Add Player$/i }));
+
+    await waitFor(() => {
+      expect(editCallCount).toBe(3);
+      expect(within(dialog).getByTestId('payment-row-tg_612345')).toBeInTheDocument();
+    });
+    expect(latestPlayers.find((p) => p.id === 'tg_612345')).toMatchObject({
+      id: 'tg_612345',
+      telegramUserId: 612345,
+      name: 'Viktor <Sub>',
+    });
+    expect(adapters.controls.getSentMessages()[0].text).toContain(
+      '<a href="tg://user?id=612345">Viktor &lt;Sub&gt;</a>: <b>$18.00</b> ❌',
+    );
+    expect(within(dialog).getByTestId('payment-row-tgid-tg_612345')).toHaveValue('612345');
+
+    unsubPlayers();
+  });
 });

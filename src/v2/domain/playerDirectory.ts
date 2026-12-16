@@ -1,11 +1,15 @@
 import type { StoreAuthAdapter } from '../adapters/types';
-import type { Player, StoredRawUpdate, V2Poll } from '../types';
+import type { Player, StoredRawUpdate, TelegramUpdate, V2Poll } from '../types';
 import { telegramPlayerId } from './fcfsReplay';
 import {
   buildTelegramDisplayName,
   normalizeHandle,
   stripLeadingAt,
 } from './formatters';
+import {
+  INVALID_TELEGRAM_USER_ID_MESSAGE,
+  isRealTelegramUserId,
+} from './telegramFormatter';
 
 export { stripLeadingAt as cleanPlayerHandle };
 
@@ -20,15 +24,42 @@ export interface PlayerReconciliationPlan {
   deleteIds: string[];
 }
 
-export interface CreateManualPlayerInput {
+export interface PlayerIdentityInput {
   name: string;
   username?: string;
+  telegramUserId?: number;
 }
+
+export type CreateManualPlayerInput = PlayerIdentityInput;
 
 export interface CreateManualPlayerResult {
   player: Player;
   isNew: boolean;
+  deleteIds: string[];
 }
+
+export type EditPlayerInput = PlayerIdentityInput;
+
+export type PlayerCollisionReason = 'telegramUserId' | 'username';
+
+export interface PlayerEditCollision {
+  player: Player;
+  reasons: PlayerCollisionReason[];
+}
+
+export interface PlayerDirectoryMutationPlan {
+  upsert: Player;
+  deleteIds: string[];
+}
+
+export type PlanPlayerEditResult =
+  | { status: 'unchanged'; player: Player }
+  | { status: 'ready'; plan: PlayerDirectoryMutationPlan }
+  | {
+      status: 'collision';
+      collisions: PlayerEditCollision[];
+      mergePlan: PlayerDirectoryMutationPlan;
+    };
 
 let manualIdCounter = 0;
 
@@ -100,11 +131,22 @@ export function planTelegramVoterReconciliation(
       manualByHandle.delete(normalizedHandle);
     }
 
+    const customManualMatch = !existing
+      ? matchedManuals.find((manual) => manual.customName === true)
+      : undefined;
+    const preserveCustomName = existing?.customName === true || customManualMatch !== undefined;
+    const resolvedName =
+      existing?.customName === true
+        ? existing.name
+        : customManualMatch
+          ? customManualMatch.name
+          : cleanedName;
+
     const existingUsername = stripLeadingAt(existing?.username);
     const needsUpsert =
       !existing ||
       existing.telegramUserId !== candidate.telegramUserId ||
-      existing.name !== cleanedName ||
+      existing.name !== resolvedName ||
       existingUsername !== cleanedUsername ||
       matchedManuals.length > 0;
 
@@ -123,8 +165,9 @@ export function planTelegramVoterReconciliation(
     const nextPlayer: Player = {
       id,
       telegramUserId: candidate.telegramUserId,
-      name: cleanedName,
+      name: resolvedName,
       ...(cleanedUsername ? { username: cleanedUsername } : {}),
+      ...(preserveCustomName ? { customName: true } : {}),
       createdAt: earliestCreatedAt,
       updatedAt: now,
     };
@@ -161,8 +204,9 @@ export async function reconcileTelegramVotersToStore(
 }
 
 /**
- * Builds a manual `Player` record (`manual_<id>`) or returns an existing Player when a
- * non-empty normalized `@handle` already exists in the Central Player Directory.
+ * Builds a manual `Player` record (`tg_<telegramUserId>` when a real Telegram User ID is
+ * provided, otherwise `manual_<id>`) or returns an existing Player when the same
+ * `telegramUserId` or normalized `@handle` already exists in the Central Player Directory.
  */
 export function createManualPlayerRecord(
   input: CreateManualPlayerInput,
@@ -174,37 +218,279 @@ export function createManualPlayerRecord(
     throw new Error('Player name is required.');
   }
 
+  let validatedTelegramUserId: number | undefined;
+  if (input.telegramUserId !== undefined) {
+    if (!isRealTelegramUserId(input.telegramUserId)) {
+      throw new Error(INVALID_TELEGRAM_USER_ID_MESSAGE);
+    }
+    validatedTelegramUserId = input.telegramUserId;
+  }
+
+  if (validatedTelegramUserId !== undefined) {
+    const canonicalId = telegramPlayerId(validatedTelegramUserId);
+    const existingByTelegramId = existingPlayers.find(
+      (player) =>
+        player.telegramUserId === validatedTelegramUserId || player.id === canonicalId,
+    );
+    if (existingByTelegramId) {
+      return {
+        player: existingByTelegramId,
+        isNew: false,
+        deleteIds: [],
+      };
+    }
+  }
+
   const cleanedUsername = stripLeadingAt(input.username);
   const normalized = cleanedUsername ? normalizeHandle(cleanedUsername) : '';
+  const now = options?.now ?? Date.now();
 
   if (normalized) {
     const matchingPlayers = existingPlayers.filter(
       (player) => player.username && normalizeHandle(player.username) === normalized,
     );
     if (matchingPlayers.length > 0) {
-      const telegramBacked = matchingPlayers.find((p) => p.telegramUserId !== undefined);
+      if (validatedTelegramUserId === undefined) {
+        const telegramBacked = matchingPlayers.find((p) => isRealTelegramUserId(p.telegramUserId));
+        return {
+          player: telegramBacked ?? matchingPlayers[0],
+          isNew: false,
+          deleteIds: [],
+        };
+      }
+
+      const conflictingTelegram = matchingPlayers.find((p) =>
+        isRealTelegramUserId(p.telegramUserId),
+      );
+      if (conflictingTelegram) {
+        throw new Error(
+          `@${cleanedUsername} is already assigned to ${conflictingTelegram.name} (ID: ${conflictingTelegram.telegramUserId}).`,
+        );
+      }
+
+      const createdAtCandidates = [
+        ...matchingPlayers.map((m) => m.createdAt),
+        now,
+      ].filter((val): val is number => typeof val === 'number' && Number.isFinite(val));
+      const earliestCreatedAt = Math.min(...createdAtCandidates);
+      const preserveCustomName = matchingPlayers.some((m) => m.customName === true);
+
+      const promotedPlayer: Player = {
+        id: telegramPlayerId(validatedTelegramUserId),
+        telegramUserId: validatedTelegramUserId,
+        name: cleanedName,
+        username: cleanedUsername,
+        ...(preserveCustomName ? { customName: true } : {}),
+        createdAt: earliestCreatedAt,
+        updatedAt: now,
+      };
+
       return {
-        player: telegramBacked ?? matchingPlayers[0],
-        isNew: false,
+        player: promotedPlayer,
+        isNew: true,
+        deleteIds: matchingPlayers.map((m) => m.id),
       };
     }
   }
 
-  const now = options?.now ?? Date.now();
   const player: Player = {
-    id: manualPlayerId(options?.idSuffix, now),
+    id:
+      validatedTelegramUserId !== undefined
+        ? telegramPlayerId(validatedTelegramUserId)
+        : manualPlayerId(options?.idSuffix, now),
+    ...(validatedTelegramUserId !== undefined
+      ? { telegramUserId: validatedTelegramUserId }
+      : {}),
     name: cleanedName,
     ...(cleanedUsername ? { username: cleanedUsername } : {}),
     createdAt: now,
     updatedAt: now,
   };
 
-  return { player, isNew: true };
+  return { player, isNew: true, deleteIds: [] };
 }
 
 /**
- * Filters and ranks Players in the Central Player Directory by name or `@handle`
- * (case-insensitive, stripping leading `@`).
+ * Plans an organizer-initiated edit to a Player in the Central Player Directory (`v2Players`):
+ * - Validates name and optional `telegramUserId` (read-only on Telegram-backed Players).
+ * - Sets `customName: true` when the organizer explicitly changes the Player's display name.
+ * - Promotes `manual_*` Players to canonical `tg_<id>` (deleting the old doc) when a valid
+ *   `telegramUserId` is added.
+ * - Detects `@handle` / `telegramUserId` collisions with other Players and returns a canonical
+ *   merge plan (preserving `tg_<id>` when either is Telegram-backed and earliest `createdAt`).
+ */
+export function planPlayerEdit(
+  target: Player,
+  input: EditPlayerInput,
+  existingPlayers: readonly Player[],
+  now: number = Date.now(),
+): PlanPlayerEditResult {
+  const cleanedName = input.name.trim();
+  if (!cleanedName) {
+    throw new Error('Player name is required.');
+  }
+
+  const targetIsTelegram = isRealTelegramUserId(target.telegramUserId);
+  let nextTelegramUserId: number | undefined;
+  if (targetIsTelegram) {
+    if (input.telegramUserId !== undefined && input.telegramUserId !== target.telegramUserId) {
+      throw new Error('Telegram User ID cannot be changed for a Telegram-backed Player.');
+    }
+    nextTelegramUserId = target.telegramUserId;
+  } else if (input.telegramUserId !== undefined) {
+    if (!isRealTelegramUserId(input.telegramUserId)) {
+      throw new Error(INVALID_TELEGRAM_USER_ID_MESSAGE);
+    }
+    nextTelegramUserId = input.telegramUserId;
+  }
+
+  const cleanedUsername = stripLeadingAt(input.username);
+  const normalizedHandle = cleanedUsername ? normalizeHandle(cleanedUsername) : '';
+  const existingUsername = stripLeadingAt(target.username);
+  const nameChanged = cleanedName !== target.name;
+
+  const collisions: PlayerEditCollision[] = [];
+  for (const other of existingPlayers) {
+    if (other.id === target.id) continue;
+    const reasons: PlayerCollisionReason[] = [];
+    if (
+      nextTelegramUserId !== undefined &&
+      (other.telegramUserId === nextTelegramUserId ||
+        other.id === telegramPlayerId(nextTelegramUserId))
+    ) {
+      reasons.push('telegramUserId');
+    }
+    if (
+      normalizedHandle.length > 0 &&
+      other.username &&
+      normalizeHandle(other.username) === normalizedHandle
+    ) {
+      reasons.push('username');
+    }
+    if (reasons.length > 0) {
+      collisions.push({ player: other, reasons });
+    }
+  }
+
+  if (collisions.length > 0) {
+    const collidingTelegramPlayer = collisions.find((c) =>
+      isRealTelegramUserId(c.player.telegramUserId),
+    )?.player;
+    const canonicalTelegramUserId =
+      nextTelegramUserId ?? collidingTelegramPlayer?.telegramUserId;
+    const upsertId =
+      canonicalTelegramUserId !== undefined
+        ? telegramPlayerId(canonicalTelegramUserId)
+        : target.id;
+
+    const canonicalExisting =
+      target.id === upsertId
+        ? target
+        : collisions.find((c) => c.player.id === upsertId)?.player;
+
+    const canonicalHandle = stripLeadingAt(canonicalExisting?.username);
+    const fallbackCollisionHandle =
+      canonicalHandle ||
+      collisions
+        .map((c) => stripLeadingAt(c.player.username))
+        .find((h): h is string => Boolean(h)) ||
+      '';
+    const mergedUsername =
+      cleanedUsername &&
+      canonicalHandle &&
+      normalizeHandle(canonicalHandle) === normalizedHandle
+        ? canonicalHandle
+        : cleanedUsername || fallbackCollisionHandle;
+    const mergedCustomName =
+      nameChanged ||
+      target.customName === true ||
+      canonicalExisting?.customName === true ||
+      (canonicalExisting !== undefined && cleanedName !== canonicalExisting.name);
+
+    const createdAtCandidates = [
+      target.createdAt,
+      ...collisions.map((c) => c.player.createdAt),
+      now,
+    ].filter((val): val is number => typeof val === 'number' && Number.isFinite(val));
+    const earliestCreatedAt = Math.min(...createdAtCandidates);
+
+    const deleteIdSet = new Set<string>();
+    for (const candidateId of [target.id, ...collisions.map((c) => c.player.id)]) {
+      if (candidateId !== upsertId) {
+        deleteIdSet.add(candidateId);
+      }
+    }
+
+    const upsert: Player = {
+      id: upsertId,
+      ...(canonicalTelegramUserId !== undefined
+        ? { telegramUserId: canonicalTelegramUserId }
+        : {}),
+      name: cleanedName,
+      ...(mergedUsername ? { username: mergedUsername } : {}),
+      ...(mergedCustomName ? { customName: true } : {}),
+      createdAt: earliestCreatedAt,
+      updatedAt: now,
+    };
+
+    return {
+      status: 'collision',
+      collisions,
+      mergePlan: {
+        upsert,
+        deleteIds: Array.from(deleteIdSet),
+      },
+    };
+  }
+
+  const nextId =
+    nextTelegramUserId !== undefined ? telegramPlayerId(nextTelegramUserId) : target.id;
+  if (
+    nextId === target.id &&
+    nextTelegramUserId === target.telegramUserId &&
+    cleanedName === target.name &&
+    cleanedUsername === existingUsername
+  ) {
+    return { status: 'unchanged', player: target };
+  }
+
+  const nextCustomName = nameChanged || target.customName === true;
+  const upsert: Player = {
+    id: nextId,
+    ...(nextTelegramUserId !== undefined ? { telegramUserId: nextTelegramUserId } : {}),
+    name: cleanedName,
+    ...(cleanedUsername ? { username: cleanedUsername } : {}),
+    ...(nextCustomName ? { customName: true } : {}),
+    createdAt: target.createdAt,
+    updatedAt: now,
+  };
+
+  return {
+    status: 'ready',
+    plan: {
+      upsert,
+      deleteIds: nextId !== target.id ? [target.id] : [],
+    },
+  };
+}
+
+/**
+ * Persists a single directory edit/promotion/merge plan against `StoreAuthAdapter`:
+ * saves the canonical record first, then removes any superseded duplicate documents.
+ */
+export async function applyPlayerMutationPlan(
+  store: Pick<StoreAuthAdapter, 'saveV2Player' | 'deleteV2Player'>,
+  plan: PlayerDirectoryMutationPlan,
+): Promise<void> {
+  await store.saveV2Player(plan.upsert);
+  for (const deleteId of plan.deleteIds) {
+    await store.deleteV2Player(deleteId);
+  }
+}
+
+/**
+ * Filters and ranks Players in the Central Player Directory by name, `@handle`
+ * (case-insensitive, stripping leading `@`), or `telegramUserId` (exact or prefix match).
  */
 export function searchPlayers(
   players: readonly Player[],
@@ -225,6 +511,7 @@ export function searchPlayers(
   const isHandleOnlyQuery = trimmed.startsWith('@');
   const lowerQuery = trimmed.toLowerCase();
   const handleQuery = normalizeHandle(trimmed);
+  const isNumericQuery = !isHandleOnlyQuery && /^\d+$/.test(trimmed);
 
   const matched = available.filter((player) => {
     const normalizedHandle = player.username ? normalizeHandle(player.username) : '';
@@ -233,19 +520,71 @@ export function searchPlayers(
     }
     const nameMatches = player.name.toLowerCase().includes(lowerQuery);
     const handleMatches = handleQuery.length > 0 && normalizedHandle.includes(handleQuery);
-    return nameMatches || handleMatches;
+    const idMatches =
+      isNumericQuery &&
+      isRealTelegramUserId(player.telegramUserId) &&
+      String(player.telegramUserId).startsWith(trimmed);
+    return nameMatches || handleMatches || idMatches;
   });
 
   return matched.sort((a, b) => {
+    const aExactId =
+      isNumericQuery &&
+      isRealTelegramUserId(a.telegramUserId) &&
+      String(a.telegramUserId) === trimmed;
+    const bExactId =
+      isNumericQuery &&
+      isRealTelegramUserId(b.telegramUserId) &&
+      String(b.telegramUserId) === trimmed;
+    if (aExactId !== bExactId) return aExactId ? -1 : 1;
+
     const aStarts =
       a.name.toLowerCase().startsWith(lowerQuery) ||
-      (a.username ? normalizeHandle(a.username).startsWith(handleQuery) : false);
+      (a.username ? normalizeHandle(a.username).startsWith(handleQuery) : false) ||
+      (isNumericQuery &&
+        isRealTelegramUserId(a.telegramUserId) &&
+        String(a.telegramUserId).startsWith(trimmed));
     const bStarts =
       b.name.toLowerCase().startsWith(lowerQuery) ||
-      (b.username ? normalizeHandle(b.username).startsWith(handleQuery) : false);
+      (b.username ? normalizeHandle(b.username).startsWith(handleQuery) : false) ||
+      (isNumericQuery &&
+        isRealTelegramUserId(b.telegramUserId) &&
+        String(b.telegramUserId).startsWith(trimmed));
     if (aStarts !== bStarts) return aStarts ? -1 : 1;
     return a.name.localeCompare(b.name);
   });
+}
+
+/**
+ * Extracts latest Telegram voter identity observations from raw Telegram updates
+ * in ascending `update_id` order.
+ */
+export function extractTelegramVoterCandidatesFromUpdates(
+  updates: readonly TelegramUpdate[],
+): TelegramVoterCandidate[] {
+  const byTelegramId = new Map<number, TelegramVoterCandidate>();
+  const answerUpdates = updates
+    .filter((update) => Boolean(update.poll_answer))
+    .sort((a, b) => a.update_id - b.update_id);
+
+  for (const update of answerUpdates) {
+    const answer = update.poll_answer;
+    if (!answer || !isRealTelegramUserId(answer.user.id)) continue;
+    const username = stripLeadingAt(answer.user.username);
+    const name = buildTelegramDisplayName(
+      answer.user.first_name,
+      answer.user.last_name,
+      username,
+      answer.user.id,
+    );
+    byTelegramId.set(answer.user.id, {
+      telegramUserId: answer.user.id,
+      name,
+      username,
+    });
+  }
+
+  return Array.from(byTelegramId.values());
 }
 
 /**
@@ -264,7 +603,7 @@ export function extractTelegramVoterCandidates(
   for (const poll of sortedPolls) {
     if (!poll.rosterPlayers) continue;
     for (const entry of Object.values(poll.rosterPlayers)) {
-      if (entry.telegramUserId === undefined) continue;
+      if (!isRealTelegramUserId(entry.telegramUserId)) continue;
       byTelegramId.set(entry.telegramUserId, {
         telegramUserId: entry.telegramUserId,
         name: entry.name,
@@ -282,23 +621,9 @@ export function extractTelegramVoterCandidates(
       }
     }
   }
-  allUpdates.sort((a, b) => a.update_id - b.update_id);
 
-  for (const update of allUpdates) {
-    const answer = update.poll_answer;
-    if (!answer) continue;
-    const username = stripLeadingAt(answer.user.username);
-    const name = buildTelegramDisplayName(
-      answer.user.first_name,
-      answer.user.last_name,
-      username,
-      answer.user.id,
-    );
-    byTelegramId.set(answer.user.id, {
-      telegramUserId: answer.user.id,
-      name,
-      username,
-    });
+  for (const candidate of extractTelegramVoterCandidatesFromUpdates(allUpdates)) {
+    byTelegramId.set(candidate.telegramUserId, candidate);
   }
 
   return Array.from(byTelegramId.values());

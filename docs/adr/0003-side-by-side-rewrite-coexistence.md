@@ -4,7 +4,7 @@ status: accepted
 
 # Side-by-Side Rewrite Coexistence with Clean `v2` Collections and Shared `rawUpdates`
 
-The rewrite launches alongside the existing legacy app in the same GitHub Pages deployment behind a lazy-loaded header switcher (defaulting to Legacy initially), storing rewrite data in clean `v2Polls`, `v2Players`, and `v2Settings` collections while **sharing `rawUpdates` and `settings/telegram` (`tgBotToken`, `lastUpdateId`)** with Legacy and bridging polls through a removable `legacyBridge` module.
+The rewrite launches alongside the existing legacy app in the same GitHub Pages deployment behind a lazy-loaded floating bottom-right switcher pill (defaulting to Legacy initially), storing rewrite data in clean `v2Polls`, `v2Players`, and `v2Settings` collections while **sharing `rawUpdates` and `settings/telegram` (`tgBotToken`, `lastUpdateId`)** with Legacy and bridging polls through a removable `legacyBridge` module.
 
 ## Context
 
@@ -14,7 +14,7 @@ Because Telegram's `getUpdates` API is a single destructive queue per Bot Token 
 
 ## Decision
 
-1. **Lazy-loaded dual mount (`src/legacy/` + `src/v2/`):** Only one app mounts in a browser tab at a time (switched via a compact top-header pill persisted in `localStorage` and overridable with `?app=legacy` / `?app=new`), preventing concurrent `getUpdates` loops within the same tab. Legacy is the initial default until the rewrite is validated live.
+1. **Lazy-loaded dual mount (`src/legacy/` + `src/v2/`):** Only one app mounts in a browser tab at a time (switched via a floating bottom-right pill layered below modals, persisted in `localStorage`, and overridable with `?app=legacy` / `?app=new`), preventing concurrent `getUpdates` loops within the same tab. Legacy is the initial default until the rewrite is validated live.
 2. **Shared Telegram sync boundary:** Both apps read/write `rawUpdates/{update_id}` and `settings/telegram` (`tgBotToken`, monotonic `Math.max` `lastUpdateId`).
 3. **Clean rewrite collections:** The New app owns `v2Polls`, `v2Players` (populated organically with no legacy backfill), and `v2Settings`. `firestore.rules` allowlists both organizers (`shimopus@gmail.com`, `oulmacheva.a@gmail.com`) across both legacy and `v2` collections.
 4. **Removable two-direction `legacyBridge`:**
