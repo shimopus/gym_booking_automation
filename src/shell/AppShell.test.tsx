@@ -128,6 +128,54 @@ describe('AppShell — Dual-App Switcher & Single-Mount Isolation', () => {
     expect(await screen.findByText('Legacy Surface')).toBeInTheDocument();
   });
 
+  it('renders the version switcher as a bottom-right floating pill below modals with no sticky top bar', async () => {
+    const user = userEvent.setup();
+    const adapters = createInMemoryAdapters();
+    const FakeLegacyApp = () => <header>Legacy Header</header>;
+    const FakeV2App = () => <header>V2 Header</header>;
+
+    const { container } = render(
+      <AppShell
+        adapters={adapters}
+        LegacyAppComponent={FakeLegacyApp}
+        V2AppComponent={FakeV2App}
+      />,
+    );
+
+    const legacyHeader = await screen.findByText('Legacy Header');
+    expect(legacyHeader).toBeInTheDocument();
+
+    // No sticky top bar or "Version" bar chrome above the mounted app
+    expect(screen.queryByText(/^version$/i)).not.toBeInTheDocument();
+    expect(container.querySelector('.sticky')).toBeNull();
+    expect(container.querySelector('.top-0')).toBeNull();
+
+    // Mounted app starts flush as the first element inside the shell container
+    const shellRoot = container.firstElementChild as HTMLElement;
+    expect(shellRoot.firstElementChild).toBe(legacyHeader);
+
+    // Floating bottom-right pill layered at z-30 (below modal backdrops)
+    const switcherGroup = screen.getByRole('group', { name: /app version/i });
+    expect(switcherGroup).toHaveClass('fixed', 'bottom-4', 'right-4', 'z-30', 'rounded-full');
+    expect(switcherGroup).not.toHaveClass('sticky', 'top-0', 'z-40', 'z-50');
+
+    const legacyButton = screen.getByRole('button', { name: /^legacy$/i });
+    const newButton = screen.getByRole('button', { name: /^new$/i });
+    expect(legacyButton).toHaveAttribute('aria-pressed', 'true');
+    expect(newButton).toHaveAttribute('aria-pressed', 'false');
+    expect(legacyButton.className).toMatch(/bg-(indigo|emerald)-600/);
+    expect(newButton.className).not.toMatch(/bg-(indigo|emerald)-600/);
+
+    // Switching to New updates active pill styling and keeps mounted app first
+    await user.click(newButton);
+    const v2Header = await screen.findByText('V2 Header');
+    expect(shellRoot.firstElementChild).toBe(v2Header);
+    expect(newButton).toHaveAttribute('aria-pressed', 'true');
+    expect(legacyButton).toHaveAttribute('aria-pressed', 'false');
+    expect(newButton.className).toMatch(/bg-(indigo|emerald)-600/);
+    expect(legacyButton.className).not.toMatch(/bg-(indigo|emerald)-600/);
+  });
+
   it('unmounts V2App and tears down protected subscriptions when switching back to Legacy', async () => {
     const user = userEvent.setup();
     const adapters = createInMemoryAdapters({
