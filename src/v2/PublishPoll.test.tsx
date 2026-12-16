@@ -1,0 +1,419 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { createInMemoryAdapters } from './adapters/inMemoryAdapters';
+import { DEFAULT_V2_SETTINGS, FALLBACK_OPTION_TEXT } from './constants';
+import type { AuthUser, LegacyPoll, V2Poll } from './types';
+import { V2App } from './V2App';
+
+const ORGANIZER: AuthUser = {
+  uid: 'uid-organizer',
+  email: 'shimopus@gmail.com',
+  emailVerified: true,
+  displayName: 'Organizer',
+};
+
+function createStoppedPollFixture(overrides: Partial<V2Poll> = {}): V2Poll {
+  return {
+    id: 'poll-stopped-publish',
+    messageId: 700,
+    chatId: '-1002222222222',
+    question: 'Friday Night Volleyball',
+    options: [
+      { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 90, isFallback: false },
+      { text: 'Thu 12/17 | 8PM - 10PM | VB2', courtPrice: 120, isFallback: false },
+      { text: FALLBACK_OPTION_TEXT, isFallback: true },
+    ],
+    createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
+    stage: 'stopped',
+    stoppedAt: Date.UTC(2026, 11, 10, 15, 0, 0),
+    archived: false,
+    rosterPlayers: {
+      tg_1: {
+        playerId: 'tg_1',
+        telegramUserId: 101,
+        name: 'Zoe Organizer',
+        username: 'org_handle',
+        optionIds: [0, 1],
+        optionVotedAt: { 0: 1, 1: 1 },
+      },
+      tg_2: {
+        playerId: 'tg_2',
+        telegramUserId: 202,
+        name: 'Bob <Setter>',
+        optionIds: [0, 1],
+        optionVotedAt: { 0: 2, 1: 2 },
+      },
+      manual_1: {
+        playerId: 'manual_1',
+        isManual: true,
+        name: 'Alice & Co',
+        optionIds: [0, 1],
+        optionVotedAt: { 0: 3, 1: 3 },
+      },
+      tg_4: {
+        playerId: 'tg_4',
+        telegramUserId: 404,
+        name: 'Fallback Voter',
+        username: 'fallback_u',
+        optionIds: [2],
+        optionVotedAt: { 2: 4 },
+      },
+    },
+    ...overrides,
+  };
+}
+
+describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#9)', () => {
+  it('updates Lineup & Payment Summary previews live as Rosters, Sessions, Court Prices, and Payment Summary header/instructions change, with app-only Total to collect omitted from Telegram output', async () => {
+    const user = userEvent.setup();
+    const poll = createStoppedPollFixture();
+    const adapters = createInMemoryAdapters({
+      user: ORGANIZER,
+      v2Settings: {
+        ...DEFAULT_V2_SETTINGS,
+        organizerHandles: ['org_handle'],
+      },
+      telegramSettings: { tgBotToken: 'bot-token', lastUpdateId: 0 },
+      v2Polls: [poll],
+    });
+
+    render(<V2App adapters={adapters} />);
+
+    await user.click(await screen.findByTestId('poll-card-poll-stopped-publish'));
+    const dialog = await screen.findByRole('dialog', { name: poll.question });
+
+    // Initial live Lineup previews (one per included Session; Fallback Option never gets a Lineup)
+    const lineup0 = within(dialog).getByTestId('lineup-preview-0');
+    const lineup1 = within(dialog).getByTestId('lineup-preview-1');
+    expect(lineup0).toHaveTextContent('Tue 12/15 | 8PM - 10PM | VB1');
+    expect(lineup0).toHaveTextContent('1. Zoe Organizer (@org_handle)');
+    expect(lineup0).toHaveTextContent('2. Bob <Setter>');
+    expect(lineup0).toHaveTextContent('3. Alice & Co');
+    expect(lineup1).toHaveTextContent('Thu 12/17 | 8PM - 10PM | VB2');
+    expect(within(dialog).queryByTestId('lineup-preview-2')).not.toBeInTheDocument();
+
+    // Payment Summary preview: alphabetical, organizer auto-marked ✅, others ❌
+    // Shares: VB1 ($90/3 = $30) + VB2 ($120/3 = $40) = $70.00 each -> Total to collect: $210.00
+    const summaryBubble = within(dialog).getByTestId('payment-summary-preview');
+    expect(summaryBubble).toHaveTextContent('💰 Summary Payments');
+    expect(summaryBubble).toHaveTextContent('Деньги переводим по Zelle: 5550100000');
+    expect(summaryBubble).toHaveTextContent('Alice & Co: $70.00 ❌');
+    expect(summaryBubble).toHaveTextContent('Bob <Setter>: $70.00 ❌');
+    expect(summaryBubble).toHaveTextContent('Zoe Organizer (@org_handle): $70.00 ✅');
+    expect(summaryBubble).not.toHaveTextContent('Total to collect');
+    expect(within(dialog).getByTestId('preview-total-to-collect')).toHaveTextContent('$210.00');
+
+    // Alphabetical order check inside Payment Summary preview
+    const summaryText = summaryBubble.textContent ?? '';
+    expect(summaryText.indexOf('Alice & Co')).toBeLessThan(summaryText.indexOf('Bob <Setter>'));
+    expect(summaryText.indexOf('Bob <Setter>')).toBeLessThan(summaryText.indexOf('Zoe Organizer'));
+
+    // Edit Payment Summary header and payment instructions -> preview updates immediately
+    const titleInput = within(dialog).getByLabelText(/Payment Summary title/i);
+    await user.clear(titleInput);
+    await user.type(titleInput, '💰 Friday <Volleyball> & Fun');
+
+    const instructionsInput = within(dialog).getByLabelText(/Payment instructions/i);
+    await user.clear(instructionsInput);
+    await user.type(instructionsInput, 'Zelle: 999 & memo <VB>');
+
+    expect(summaryBubble).toHaveTextContent('💰 Friday <Volleyball> & Fun');
+    expect(summaryBubble).toHaveTextContent('Zelle: 999 & memo <VB>');
+
+    // Exclude Session 1 -> Lineup 1 disappears and totals recalculate immediately ($30 each, $90 total)
+    await user.click(
+      within(dialog).getByRole('checkbox', {
+        name: /Include session Thu 12\/17 \| 8PM - 10PM \| VB2/i,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(within(dialog).queryByTestId('lineup-preview-1')).not.toBeInTheDocument();
+      expect(within(dialog).getByTestId('preview-total-to-collect')).toHaveTextContent('$90.00');
+      expect(summaryBubble).toHaveTextContent('Alice & Co: $30.00 ❌');
+    });
+
+    // Change Session 0 Court Price from 90 -> 100 ($100/3 = $33.33 -> $33.50 each, $100.50 total)
+    const priceInput0 = within(dialog).getByLabelText(
+      /Court Price for Tue 12\/15 \| 8PM - 10PM \| VB1/i,
+    );
+    await user.clear(priceInput0);
+    await user.type(priceInput0, '100');
+
+    await waitFor(() => {
+      expect(within(dialog).getByTestId('preview-total-to-collect')).toHaveTextContent('$100.50');
+      expect(summaryBubble).toHaveTextContent('Alice & Co: $33.50 ❌');
+    });
+
+    // Publish button uses emerald green styling per spec and sends exact escaped HTML output
+    const publishBtn = within(dialog).getByRole('button', { name: /Publish & Finalize/i });
+    expect(publishBtn.className).toContain('bg-emerald-600');
+    await user.click(publishBtn);
+
+    await waitFor(() => {
+      expect(adapters.controls.getSentMessages()).toHaveLength(2);
+    });
+
+    const [sentLineup, sentSummary] = adapters.controls.getSentMessages();
+    expect(sentLineup.chatId).toBe('-1002222222222');
+    expect(sentLineup.text).toBe(
+      [
+        '<b>Tue 12/15 | 8PM - 10PM | VB1</b>',
+        '',
+        '1. Zoe Organizer (@org_handle)',
+        '2. <a href="tg://user?id=202">Bob &lt;Setter&gt;</a>',
+        '3. Alice &amp; Co',
+        '',
+      ].join('\n'),
+    );
+
+    expect(sentSummary.chatId).toBe('-1002222222222');
+    expect(sentSummary.text).toBe(
+      [
+        '<b>💰 Friday &lt;Volleyball&gt; &amp; Fun</b>',
+        'Zelle: 999 &amp; memo &lt;VB&gt;',
+        '',
+        'Alice &amp; Co: <b>$33.50</b> ❌',
+        '<a href="tg://user?id=202">Bob &lt;Setter&gt;</a>: <b>$33.50</b> ❌',
+        'Zoe Organizer (@org_handle): <b>$33.50</b> ✅',
+        '',
+      ].join('\n'),
+    );
+    expect(sentSummary.text).not.toContain('Total to collect');
+    expect(sentSummary.text).not.toContain('100.50');
+    expect(sentSummary.text).not.toContain('tg://user?id=manual');
+  });
+
+  it('hard-blocks publishing when an included Session has <= 2 selected Players, and allows missing/$0 Court Price with warning footer', async () => {
+    const user = userEvent.setup();
+    const poll = createStoppedPollFixture({
+      options: [
+        { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 0, isFallback: false },
+        { text: 'Thu 12/17 | 8PM - 10PM | VB2', courtPrice: 120, isFallback: false },
+      ],
+      unselectedSessionPlayers: {
+        1: ['manual_1'], // Session 1 only has 2 selected Players
+      },
+    });
+
+    const adapters = createInMemoryAdapters({
+      user: ORGANIZER,
+      telegramSettings: { tgBotToken: 'bot-token', lastUpdateId: 0 },
+      v2Polls: [poll],
+    });
+
+    render(<V2App adapters={adapters} />);
+
+    await user.click(await screen.findByTestId('poll-card-poll-stopped-publish'));
+    const dialog = await screen.findByRole('dialog', { name: poll.question });
+
+    // Publish button must be disabled with inline guardrail guidance
+    const publishButton = within(dialog).getByRole('button', { name: /Publish & Finalize/i });
+    expect(publishButton).toBeDisabled();
+    expect(within(dialog).getByTestId('publish-guardrail-alert')).toHaveTextContent(
+      /at least 3 selected Players/i,
+    );
+    expect(within(dialog).getByTestId('publish-guardrail-alert')).toHaveTextContent(
+      'Thu 12/17 | 8PM - 10PM | VB2',
+    );
+
+    // Exclude the under-minimum Session -> Session 0 has 3 Players and $0 Court Price, so Publish becomes enabled!
+    await user.click(
+      within(dialog).getByRole('checkbox', {
+        name: /Include session Thu 12\/17 \| 8PM - 10PM \| VB2/i,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(publishButton).toBeEnabled();
+    });
+
+    // Payment Summary preview includes missing-price warning footer
+    expect(within(dialog).getByTestId('payment-summary-preview')).toHaveTextContent(
+      '⚠️ Note: Some sessions had missing price data. Totals might be incomplete.',
+    );
+
+    await user.click(publishButton);
+
+    await waitFor(() => {
+      expect(adapters.controls.getSentMessages()).toHaveLength(2);
+    });
+
+    const [, sentSummary] = adapters.controls.getSentMessages();
+    expect(sentSummary.text).toContain(
+      '<i>⚠️ Note: Some sessions had missing price data. Totals might be incomplete.</i>',
+    );
+    expect(sentSummary.text).toContain('Alice &amp; Co: <b>$0.00</b> ❌');
+  });
+
+  it('recovers idempotently from a mid-publish Telegram failure without duplicating sent Lineups, transitions to Finalized, and mirrors to Legacy', async () => {
+    const user = userEvent.setup();
+    const poll = createStoppedPollFixture();
+    const adapters = createInMemoryAdapters({
+      user: ORGANIZER,
+      telegramSettings: { tgBotToken: 'bot-token', lastUpdateId: 0 },
+      v2Polls: [poll],
+    });
+
+    // Fail the 2nd sendMessage call (Session 1 Lineup)
+    let sendCallCount = 0;
+    const originalSendMessage = adapters.telegram.sendMessage;
+    adapters.telegram.sendMessage = async (params) => {
+      sendCallCount += 1;
+      if (sendCallCount === 2) {
+        return {
+          ok: false,
+          error: {
+            code: 'rate_limited',
+            message: 'Too Many Requests: retry after 3',
+            httpStatus: 429,
+            retryAfterSeconds: 3,
+          },
+        };
+      }
+      return originalSendMessage(params);
+    };
+
+    let latestLegacyPolls: LegacyPoll[] = [];
+    const unsubLegacy = adapters.store.subscribeLegacyPolls((list) => {
+      latestLegacyPolls = list;
+    });
+
+    render(<V2App adapters={adapters} />);
+
+    await user.click(await screen.findByTestId('poll-card-poll-stopped-publish'));
+    const dialog = await screen.findByRole('dialog', { name: poll.question });
+
+    // First publish attempt: Lineup 0 succeeds & persists, Lineup 1 fails
+    await user.click(within(dialog).getByRole('button', { name: /Publish & Finalize/i }));
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole('alert')).toHaveTextContent(/Too Many Requests/i);
+    });
+    expect(adapters.controls.getSentMessages()).toHaveLength(1);
+    expect(within(dialog).getByTestId('lineup-preview-0')).toHaveTextContent(/Sent/i);
+    expect(within(dialog).getByTestId('publish-partial-status')).toHaveTextContent(
+      /1 of 2 Lineups already sent/i,
+    );
+
+    // Retry Publish: must skip Lineup 0 and send ONLY Lineup 1 + Payment Summary
+    await user.click(within(dialog).getByRole('button', { name: /Retry Publish & Finalize/i }));
+
+    await waitFor(() => {
+      expect(adapters.controls.getSentMessages()).toHaveLength(3);
+      expect(within(dialog).getByText(/This poll is/i)).toHaveTextContent(/Finalized/i);
+    });
+
+    // Verify Publish button is gone (preventing accidental re-publishing)
+    expect(
+      within(dialog).queryByRole('button', { name: /Publish & Finalize/i }),
+    ).not.toBeInTheDocument();
+
+    // Verify zero duplicate Lineups sent
+    const allSent = adapters.controls.getSentMessages();
+    expect(allSent.filter((m) => m.text.includes('VB1'))).toHaveLength(1);
+    expect(allSent.filter((m) => m.text.includes('VB2'))).toHaveLength(1);
+    expect(allSent.filter((m) => m.text.includes('Summary Payments'))).toHaveLength(1);
+
+    // Verify Legacy mirror persisted sentLineups + sentSummaries
+    await waitFor(() => {
+      expect(latestLegacyPolls).toHaveLength(1);
+      expect(latestLegacyPolls[0].sentLineups).toHaveLength(2);
+      expect(latestLegacyPolls[0].sentSummaries).toHaveLength(1);
+      expect(latestLegacyPolls[0].sentSummaries?.[0].chatId).toBe('-1002222222222');
+    });
+
+    unsubLegacy();
+  });
+
+  it('reorders Roster Players and adds a new manual Player inline, updating Lineup preview order and omitting tg://user links for manual Players', async () => {
+    const user = userEvent.setup();
+    const poll = createStoppedPollFixture({
+      options: [
+        { text: 'Tue 12/15 | 8PM - 10PM | VB1 <Main & Court>', courtPrice: 100, isFallback: false },
+      ],
+      rosterPlayers: {
+        tg_1: {
+          playerId: 'tg_1',
+          telegramUserId: 101,
+          name: 'Alice',
+          username: 'alice',
+          optionIds: [0],
+          optionVotedAt: { 0: 1 },
+        },
+        tg_2: {
+          playerId: 'tg_2',
+          telegramUserId: 202,
+          name: 'Bob',
+          optionIds: [0],
+          optionVotedAt: { 0: 2 },
+        },
+      },
+    });
+
+    const adapters = createInMemoryAdapters({
+      user: ORGANIZER,
+      telegramSettings: { tgBotToken: 'bot-token', lastUpdateId: 0 },
+      v2Polls: [poll],
+    });
+
+    render(<V2App adapters={adapters} />);
+
+    await user.click(await screen.findByTestId('poll-card-poll-stopped-publish'));
+    const dialog = await screen.findByRole('dialog', { name: poll.question });
+
+    // Initially only 2 Players -> Publish blocked
+    const publishButton = within(dialog).getByRole('button', { name: /Publish & Finalize/i });
+    expect(publishButton).toBeDisabled();
+
+    // Move Bob earlier than Alice -> Lineup preview order updates live
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: /Move Bob earlier in Tue 12\/15 \| 8PM - 10PM \| VB1 <Main & Court>/i,
+      }),
+    );
+
+    const lineup0 = within(dialog).getByTestId('lineup-preview-0');
+    await waitFor(() => {
+      const text = lineup0.textContent ?? '';
+      expect(text.indexOf('1. Bob')).toBeLessThan(text.indexOf('2. Alice (@alice)'));
+    });
+
+    // Add a manual Player without handle inline -> reaches 3 selected Players & unblocks Publish
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: /Add Player to Tue 12\/15 \| 8PM - 10PM \| VB1 <Main & Court>/i,
+      }),
+    );
+
+    const nameInput = within(dialog).getByPlaceholderText(/Player name/i);
+    await user.type(nameInput, 'Dan <Guest> & Friend');
+    await user.click(within(dialog).getByRole('button', { name: /Add Manual Player/i }));
+
+    await waitFor(() => {
+      expect(lineup0).toHaveTextContent('3. Dan <Guest> & Friend');
+      expect(publishButton).toBeEnabled();
+    });
+
+    await user.click(publishButton);
+
+    await waitFor(() => {
+      expect(adapters.controls.getSentMessages()).toHaveLength(2);
+    });
+
+    const [sentLineup, sentSummary] = adapters.controls.getSentMessages();
+    expect(sentLineup.text).toBe(
+      [
+        '<b>Tue 12/15 | 8PM - 10PM | VB1 &lt;Main &amp; Court&gt;</b>',
+        '',
+        '1. <a href="tg://user?id=202">Bob</a>',
+        '2. Alice (@alice)',
+        '3. Dan &lt;Guest&gt; &amp; Friend',
+        '',
+      ].join('\n'),
+    );
+    expect(sentSummary.text).toContain('Dan &lt;Guest&gt; &amp; Friend: <b>$33.50</b> ❌');
+    expect(sentSummary.text).not.toContain('tg://user?id=manual');
+  });
+});

@@ -1,0 +1,961 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Archive,
+  ArchiveRestore,
+  Download,
+  Loader2,
+  LogIn,
+  LogOut,
+  Plus,
+  Send,
+  Settings,
+  ShieldAlert,
+  Trash2,
+} from 'lucide-react';
+import type { RuntimeAdapters } from './adapters/types';
+import { ActivePollsTab } from './components/ActivePollsTab';
+import { ConfirmModal } from './components/ConfirmModal';
+import { CreatePollTab } from './components/CreatePollTab';
+import { ImportLegacyModal } from './components/ImportLegacyModal';
+import { PaymentTrackerView } from './components/PaymentTrackerView';
+import { PollDetailModal } from './components/PollDetailModal';
+import { PublishPreviewSection } from './components/PublishPreviewSection';
+import { RosterPreparationView } from './components/RosterPreparationView';
+import { SettingsModal } from './components/SettingsModal';
+import { isAllowlistedUser } from './constants';
+import { projectPollVotes, type PollVoteProjection } from './domain/fcfsReplay';
+import {
+  addPaymentSummaryRow,
+  removePaymentSummaryRow,
+  resendPaymentSummary,
+  togglePaymentRowPaid,
+  updatePaymentSummaryHeader,
+  updatePaymentSummaryRow,
+} from './domain/paymentTracker';
+import {
+  createManualPlayerRecord,
+  extractTelegramVoterCandidates,
+  planTelegramVoterReconciliation,
+  reconcileTelegramVotersToStore,
+  type CreateManualPlayerInput,
+} from './domain/playerDirectory';
+import {
+  archivePoll,
+  permanentlyDeleteArchivedPoll,
+  unarchivePoll,
+} from './domain/pollArchive';
+import { publishPoll, type PublishPollResult } from './domain/publishPoll';
+import { resolveV2Settings } from './domain/settings';
+import {
+  createVoteSyncController,
+  snapshotPollAsStopped,
+  stopAndSnapshotPoll,
+  type StopAndSnapshotPollResult,
+} from './domain/voteSync';
+import {
+  filterImportableLegacyPolls,
+  importLegacyPoll,
+} from './legacyBridge';
+import type {
+  AuthUser,
+  LegacyPoll,
+  Player,
+  SharedTelegramSettings,
+  StoredRawUpdate,
+  V2AppSettings,
+  V2Poll,
+} from './types';
+
+const AUTO_REFRESH_INTERVAL_MS = 30_000;
+
+export interface V2AppProps {
+  adapters: RuntimeAdapters;
+}
+
+type MainTab = 'polls' | 'create';
+type PollListView = 'active' | 'archived';
+
+interface PendingArchiveAction {
+  kind: 'archive' | 'delete';
+  poll: V2Poll;
+}
+
+function V2Workspace({
+  adapters,
+  user,
+  onSignOut,
+}: {
+  adapters: RuntimeAdapters;
+  user: AuthUser;
+  onSignOut: () => Promise<void>;
+}) {
+  const [activeTab, setActiveTab] = useState<MainTab>('polls');
+  const [pollView, setPollView] = useState<PollListView>('active');
+  const [showSettings, setShowSettings] = useState(false);
+  const [showImportLegacy, setShowImportLegacy] = useState(false);
+  const [polls, setPolls] = useState<V2Poll[]>([]);
+  const [players, setPlayers] = useState<Player[]>([]);
+  const [playersLoaded, setPlayersLoaded] = useState(false);
+  const [reconcileTick, setReconcileTick] = useState(0);
+  const [legacyPolls, setLegacyPolls] = useState<LegacyPoll[]>([]);
+  const [rawUpdatesByPoll, setRawUpdatesByPoll] = useState<Record<string, StoredRawUpdate[]>>({});
+  const [selectedPollId, setSelectedPollId] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingArchiveAction | null>(null);
+  const [isConfirmingAction, setIsConfirmingAction] = useState(false);
+  const [confirmActionError, setConfirmActionError] = useState<string | null>(null);
+  const [unarchivingPollId, setUnarchivingPollId] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [appSettings, setAppSettings] = useState<V2AppSettings | null>(null);
+  const [telegramSettings, setTelegramSettings] = useState<SharedTelegramSettings | null>(null);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [telegramLoaded, setTelegramLoaded] = useState(false);
+
+  const syncController = useMemo(() => createVoteSyncController(adapters), [adapters]);
+  const pollsRef = useRef<V2Poll[]>(polls);
+  pollsRef.current = polls;
+  const playersRef = useRef<Player[]>(players);
+  playersRef.current = players;
+  const isMountedRef = useRef(true);
+  const autoClosingPollIdsRef = useRef<Set<string>>(new Set());
+  const reconcilingPlayersRef = useRef(false);
+  const pendingReconcileRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const unsubPolls = adapters.store.subscribeV2Polls(setPolls);
+    const unsubPlayers = adapters.store.subscribeV2Players((next) => {
+      setPlayers(next);
+      setPlayersLoaded(true);
+    });
+    const unsubLegacyPolls = adapters.store.subscribeLegacyPolls(setLegacyPolls);
+    const unsubSettings = adapters.store.subscribeV2Settings((next) => {
+      setAppSettings(next);
+      setSettingsLoaded(true);
+    });
+    const unsubTelegram = adapters.store.subscribeTelegramSettings((next) => {
+      setTelegramSettings(next);
+      setTelegramLoaded(true);
+    });
+
+    return () => {
+      unsubPolls();
+      unsubPlayers();
+      unsubLegacyPolls();
+      unsubSettings();
+      unsubTelegram();
+    };
+  }, [adapters]);
+
+  const effectiveSettings = resolveV2Settings(appSettings);
+  const areSettingsReady = settingsLoaded && telegramLoaded;
+  const hasBotToken = Boolean(telegramSettings?.tgBotToken?.trim());
+  const activePolls = useMemo(() => polls.filter((poll) => !poll.archived), [polls]);
+  const archivedPolls = useMemo(() => polls.filter((poll) => poll.archived), [polls]);
+  const displayedPolls = pollView === 'active' ? activePolls : archivedPolls;
+  const importableLegacyPolls = useMemo(
+    () => filterImportableLegacyPolls(legacyPolls, polls),
+    [legacyPolls, polls],
+  );
+  const defaultLegacyImportChatId =
+    telegramSettings?.tgChatId?.trim() || effectiveSettings.activeChatId;
+  const livePollIds = useMemo(
+    () => activePolls.filter((poll) => poll.stage === 'live').map((poll) => poll.id),
+    [activePolls],
+  );
+  const livePollIdsKey = livePollIds.join(',');
+  const hasLivePolls = livePollIds.length > 0;
+
+  // Subscribe to shared rawUpdates ONLY for Live non-archived polls; detaches automatically on Stop/Archive.
+  useEffect(() => {
+    if (!livePollIdsKey) {
+      return;
+    }
+
+    const ids = livePollIdsKey.split(',');
+    const unsubscribes = ids.map((pollId) =>
+      adapters.store.subscribeRawUpdatesForPoll(pollId, (updates) => {
+        setRawUpdatesByPoll((prev) => ({
+          ...prev,
+          [pollId]: updates,
+        }));
+      }),
+    );
+
+    return () => {
+      for (const unsub of unsubscribes) {
+        unsub();
+      }
+    };
+  }, [adapters, livePollIdsKey]);
+
+  const projectionsByPollId = useMemo<Record<string, PollVoteProjection>>(() => {
+    const map: Record<string, PollVoteProjection> = {};
+    for (const poll of polls) {
+      map[poll.id] = projectPollVotes(poll, rawUpdatesByPoll[poll.id] ?? []);
+    }
+    return map;
+  }, [polls, rawUpdatesByPoll]);
+
+  // Auto-upsert observed Telegram voters into the Central Player Directory (`v2Players`)
+  // and automatically merge matching manual Player @handles without duplicates.
+  useEffect(() => {
+    if (!playersLoaded) {
+      return;
+    }
+    if (reconcilingPlayersRef.current) {
+      pendingReconcileRef.current = true;
+      return;
+    }
+
+    const candidates = extractTelegramVoterCandidates(polls, rawUpdatesByPoll);
+    if (candidates.length === 0) {
+      return;
+    }
+
+    const plan = planTelegramVoterReconciliation(players, candidates);
+    if (plan.upserts.length === 0 && plan.deleteIds.length === 0) {
+      return;
+    }
+
+    reconcilingPlayersRef.current = true;
+    pendingReconcileRef.current = false;
+    void reconcileTelegramVotersToStore(adapters.store, players, candidates).finally(() => {
+      reconcilingPlayersRef.current = false;
+      if (pendingReconcileRef.current && isMountedRef.current) {
+        pendingReconcileRef.current = false;
+        setReconcileTick((prev) => prev + 1);
+      }
+    });
+  }, [adapters.store, players, playersLoaded, polls, rawUpdatesByPoll, reconcileTick]);
+
+  // If a Live poll's rawUpdates already contain an external poll.is_closed event, auto-freeze it.
+  useEffect(() => {
+    for (const poll of activePolls) {
+      if (poll.stage !== 'live') continue;
+      const projection = projectionsByPollId[poll.id];
+      if (!projection?.isClosedExternally) continue;
+      if (autoClosingPollIdsRef.current.has(poll.id)) continue;
+
+      autoClosingPollIdsRef.current.add(poll.id);
+      void snapshotPollAsStopped(adapters, poll).finally(() => {
+        autoClosingPollIdsRef.current.delete(poll.id);
+      });
+    }
+  }, [activePolls, adapters, projectionsByPollId]);
+
+  const handleRefreshPolls = useCallback(async () => {
+    if (!hasBotToken) return;
+    setIsRefreshing(true);
+    try {
+      const result = await syncController.syncUpdates(pollsRef.current);
+      if (!isMountedRef.current) return;
+      if (result.status === 'synced') {
+        setSyncError(null);
+      } else if (result.status === 'error') {
+        setSyncError(result.error ?? 'Failed to sync Telegram votes.');
+      }
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      setSyncError(err instanceof Error ? err.message : 'Failed to sync Telegram votes.');
+    } finally {
+      if (isMountedRef.current) {
+        setIsRefreshing(false);
+      }
+    }
+  }, [hasBotToken, syncController]);
+
+  // Sync on entering Active Polls tab when Live polls exist and bot token is ready.
+  useEffect(() => {
+    if (activeTab !== 'polls' || !telegramLoaded || !hasBotToken || !hasLivePolls) {
+      return;
+    }
+    void handleRefreshPolls();
+  }, [activeTab, telegramLoaded, hasBotToken, hasLivePolls, handleRefreshPolls]);
+
+  // Auto-sync every 30s and on tab visibility return while any poll is Live.
+  useEffect(() => {
+    if (!telegramLoaded || !hasBotToken || !hasLivePolls) {
+      return;
+    }
+
+    const intervalId = window.setInterval(() => {
+      void handleRefreshPolls();
+    }, AUTO_REFRESH_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void handleRefreshPolls();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [telegramLoaded, hasBotToken, hasLivePolls, handleRefreshPolls]);
+
+  const handleStopPoll = useCallback(
+    async (poll: V2Poll): Promise<StopAndSnapshotPollResult> => {
+      return stopAndSnapshotPoll(adapters, poll, {
+        syncController,
+        knownPolls: pollsRef.current,
+      });
+    },
+    [adapters, syncController],
+  );
+
+  const handleUpdateStoppedPoll = useCallback(
+    async (pollId: string, updater: (current: V2Poll) => V2Poll): Promise<void> => {
+      await adapters.store.updateV2PollTransaction(pollId, (current) => {
+        if (!current || current.archived || current.stage !== 'stopped') {
+          return null;
+        }
+        return updater(current);
+      });
+    },
+    [adapters.store],
+  );
+
+  const handleCreateManualPlayer = useCallback(
+    async (input: CreateManualPlayerInput): Promise<Player> => {
+      const { player, isNew } = createManualPlayerRecord(input, playersRef.current);
+      if (isNew) {
+        await adapters.store.saveV2Player(player);
+      }
+      return player;
+    },
+    [adapters.store],
+  );
+
+  const handlePublishPoll = useCallback(
+    async (params: {
+      poll: V2Poll;
+      draftTitle: string;
+      draftInstructions: string;
+    }): Promise<PublishPollResult> => {
+      return publishPoll(adapters, params.poll, {
+        settings: effectiveSettings,
+        draftTitle: params.draftTitle,
+        draftInstructions: params.draftInstructions,
+      });
+    },
+    [adapters, effectiveSettings],
+  );
+
+  const openConfirmAction = (kind: PendingArchiveAction['kind'], poll: V2Poll) => {
+    setConfirmActionError(null);
+    setPendingAction({ kind, poll });
+  };
+
+  const handleConfirmPendingAction = async () => {
+    if (!pendingAction) return;
+    setConfirmActionError(null);
+    setIsConfirmingAction(true);
+
+    try {
+      if (pendingAction.kind === 'archive') {
+        const result = await archivePoll(adapters, pendingAction.poll, {
+          syncController,
+          knownPolls: pollsRef.current,
+        });
+        if (!result.ok) {
+          setConfirmActionError(result.error);
+          return;
+        }
+        if (selectedPollId === pendingAction.poll.id) {
+          setSelectedPollId(null);
+        }
+        setPendingAction(null);
+      } else {
+        const result = await permanentlyDeleteArchivedPoll(adapters, pendingAction.poll);
+        if (!result.ok) {
+          setConfirmActionError(result.error);
+          return;
+        }
+        if (selectedPollId === pendingAction.poll.id) {
+          setSelectedPollId(null);
+        }
+        setPendingAction(null);
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsConfirmingAction(false);
+      }
+    }
+  };
+
+  const handleUnarchivePoll = async (poll: V2Poll) => {
+    setUnarchivingPollId(poll.id);
+    try {
+      const result = await unarchivePoll(adapters, poll.id);
+      if (result.ok && selectedPollId === poll.id) {
+        setSelectedPollId(null);
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setUnarchivingPollId(null);
+      }
+    }
+  };
+
+  const selectedPoll = useMemo(
+    () => (selectedPollId ? polls.find((poll) => poll.id === selectedPollId) ?? null : null),
+    [polls, selectedPollId],
+  );
+
+  useEffect(() => {
+    if (showImportLegacy && importableLegacyPolls.length === 0) {
+      setShowImportLegacy(false);
+    }
+  }, [showImportLegacy, importableLegacyPolls.length]);
+
+  const handleImportLegacyPoll = async (legacyPoll: LegacyPoll, targetChatId: string) => {
+    await importLegacyPoll(adapters.store, legacyPoll, targetChatId);
+  };
+
+  const handleSaveSettings = async (nextSettings: V2AppSettings, nextBotToken: string) => {
+    await Promise.all([
+      adapters.store.saveV2Settings(nextSettings),
+      adapters.store.saveTelegramSettings({ tgBotToken: nextBotToken }),
+    ]);
+  };
+
+  return (
+    <div className="min-h-screen bg-neutral-50 p-4 md:p-8 font-sans text-neutral-900">
+      <div className="max-w-6xl mx-auto space-y-8">
+        <header className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="flex items-start gap-4">
+            <div>
+              <h1 className="text-3xl font-bold tracking-tight text-neutral-900">
+                Volleyball Court Bot
+              </h1>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 mt-1">
+                <span className="text-sm font-medium text-neutral-500">
+                  Telegram Poll Manager
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-sm text-neutral-600 font-medium">{user.email}</span>
+            <button
+              type="button"
+              onClick={() => {
+                void onSignOut();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-neutral-700 bg-white border border-neutral-200 rounded-lg hover:bg-neutral-50 transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+              Sign Out
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              aria-label="Settings"
+              title="Settings"
+              className="p-2 rounded-xl border bg-white border-neutral-200 text-neutral-700 hover:bg-neutral-50 transition-colors shadow-sm"
+            >
+              <Settings className="w-5 h-5" />
+            </button>
+          </div>
+        </header>
+
+        <main className="bg-white rounded-2xl shadow-sm border border-neutral-200 min-h-[500px] flex flex-col overflow-hidden">
+          <div className="flex border-b border-neutral-200 bg-neutral-50/50">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('polls');
+                setPollView('active');
+              }}
+              className={`flex-1 py-4 text-sm font-bold transition-all border-b-2 flex items-center justify-center gap-2 ${
+                activeTab === 'polls'
+                  ? 'border-indigo-600 text-indigo-600 bg-white'
+                  : 'border-transparent text-neutral-400 hover:text-neutral-600 hover:bg-neutral-50'
+              }`}
+            >
+              <Send className="w-4 h-4" />
+              Active Polls
+              {activePolls.length > 0 && (
+                <span className="bg-indigo-100 text-indigo-600 px-2 py-0.5 rounded-full text-[10px]">
+                  {activePolls.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('create')}
+              className={`flex-1 py-4 text-sm font-bold transition-all border-b-2 flex items-center justify-center gap-2 ${
+                activeTab === 'create'
+                  ? 'border-indigo-600 text-indigo-600 bg-white'
+                  : 'border-transparent text-neutral-400 hover:text-neutral-600 hover:bg-neutral-50'
+              }`}
+            >
+              <Plus className="w-4 h-4" />
+              Create Poll
+            </button>
+          </div>
+
+          {activeTab === 'polls' ? (
+            <ActivePollsTab
+              polls={displayedPolls}
+              projectionsByPollId={projectionsByPollId}
+              isRefreshing={isRefreshing}
+              hasBotToken={hasBotToken}
+              syncError={pollView === 'active' ? syncError : null}
+              onRefresh={() => {
+                void handleRefreshPolls();
+              }}
+              onSelectPoll={(poll) => setSelectedPollId(poll.id)}
+              title={pollView === 'active' ? 'Active Polls' : 'Archived Polls'}
+              emptyTitle={pollView === 'active' ? 'No active polls yet.' : 'No archived polls.'}
+              emptyDescription={
+                pollView === 'active'
+                  ? 'Switch to Create Poll to start a new weekly court poll.'
+                  : 'Archived polls can be inspected, returned to Active Polls, or permanently deleted.'
+              }
+              showRefresh={pollView === 'active'}
+              headerActions={
+                <>
+                  {importableLegacyPolls.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowImportLegacy(true)}
+                      className="text-xs font-semibold text-neutral-600 hover:text-indigo-700 inline-flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-lg border border-neutral-200 hover:border-indigo-200 shadow-xs transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Import from Legacy
+                      <span className="bg-indigo-50 text-indigo-600 px-1.5 py-0.2 rounded-full text-[10px]">
+                        {importableLegacyPolls.length}
+                      </span>
+                    </button>
+                  )}
+
+                  <div className="inline-flex items-center rounded-lg border border-neutral-200 bg-white p-0.5 shadow-xs">
+                  <button
+                    type="button"
+                    aria-pressed={pollView === 'active'}
+                    onClick={() => setPollView('active')}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                      pollView === 'active'
+                        ? 'bg-indigo-50 text-indigo-700'
+                        : 'text-neutral-500 hover:text-neutral-700'
+                    }`}
+                  >
+                    Active
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={pollView === 'archived'}
+                    onClick={() => setPollView('archived')}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
+                      pollView === 'archived'
+                        ? 'bg-indigo-50 text-indigo-700'
+                        : 'text-neutral-500 hover:text-neutral-700'
+                    }`}
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    Archived
+                    {archivedPolls.length > 0 && (
+                      <span className="bg-neutral-100 text-neutral-600 px-1.5 py-0.2 rounded-full text-[10px]">
+                        {archivedPolls.length}
+                      </span>
+                    )}
+                  </button>
+                </div>
+                </>
+              }
+              renderCardActions={(poll) =>
+                poll.archived ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={unarchivingPollId === poll.id}
+                      onClick={() => {
+                        void handleUnarchivePoll(poll);
+                      }}
+                      aria-label="Return to Active Polls"
+                      title="Return to Active Polls"
+                      className="p-1.5 rounded-lg text-neutral-500 hover:text-indigo-600 hover:bg-indigo-50 border border-transparent hover:border-indigo-100 transition-colors disabled:opacity-50"
+                    >
+                      <ArchiveRestore className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openConfirmAction('delete', poll)}
+                      aria-label="Delete Permanently"
+                      title="Delete Permanently"
+                      className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 border border-transparent hover:border-red-100 transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openConfirmAction('archive', poll)}
+                    aria-label="Archive poll"
+                    title="Archive poll"
+                    className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 border border-transparent hover:border-neutral-200 transition-colors"
+                  >
+                    <Archive className="w-4 h-4" />
+                  </button>
+                )
+              }
+            />
+          ) : (
+            <CreatePollTab
+              settings={effectiveSettings}
+              botToken={telegramSettings?.tgBotToken ?? ''}
+              adapters={adapters}
+              onOpenSettings={() => setShowSettings(true)}
+              onPollCreated={() => setActiveTab('polls')}
+            />
+          )}
+        </main>
+      </div>
+
+      {selectedPoll && projectionsByPollId[selectedPoll.id] && (
+        <PollDetailModal
+          poll={selectedPoll}
+          projection={projectionsByPollId[selectedPoll.id]}
+          hasBotToken={hasBotToken}
+          isRefreshing={isRefreshing}
+          onRefresh={() => {
+            void handleRefreshPolls();
+          }}
+          onStopPoll={handleStopPoll}
+          onClose={() => setSelectedPollId(null)}
+          renderStoppedContent={(stoppedPoll) => (
+            <RosterPreparationView
+              poll={stoppedPoll}
+              directoryPlayers={players}
+              onUpdatePoll={(updater) => handleUpdateStoppedPoll(stoppedPoll.id, updater)}
+              onCreateManualPlayer={handleCreateManualPlayer}
+              renderPublishSection={({ poll: currentPoll, calculation }) => (
+                <PublishPreviewSection
+                  poll={currentPoll}
+                  calculation={calculation}
+                  settings={effectiveSettings}
+                  hasBotToken={hasBotToken}
+                  onUpdatePoll={(updater) => handleUpdateStoppedPoll(currentPoll.id, updater)}
+                  onPublish={handlePublishPoll}
+                />
+              )}
+            />
+          )}
+          renderFinalizedContent={(finalizedPoll, finalizedProjection) => (
+            <PaymentTrackerView
+              poll={finalizedPoll}
+              projection={finalizedProjection}
+              directoryPlayers={players}
+              hasBotToken={hasBotToken}
+              onTogglePaid={(rowId) => togglePaymentRowPaid(adapters, finalizedPoll.id, rowId)}
+              onUpdateHeader={(header) =>
+                updatePaymentSummaryHeader(adapters, finalizedPoll.id, header)
+              }
+              onUpdateRow={(rowId, patch) =>
+                updatePaymentSummaryRow(adapters, finalizedPoll.id, rowId, patch)
+              }
+              onAddPlayer={(input) => addPaymentSummaryRow(adapters, finalizedPoll.id, input)}
+              onRemoveRow={(rowId) => removePaymentSummaryRow(adapters, finalizedPoll.id, rowId)}
+              onResendSummary={() => resendPaymentSummary(adapters, finalizedPoll.id)}
+              onCreateManualPlayer={handleCreateManualPlayer}
+            />
+          )}
+          headerActions={
+            selectedPoll.archived ? (
+              <>
+                <span className="text-[10px] font-bold uppercase tracking-wider bg-neutral-100 text-neutral-600 border border-neutral-200 px-2 py-0.5 rounded-full">
+                  Archived
+                </span>
+                <button
+                  type="button"
+                  disabled={unarchivingPollId === selectedPoll.id}
+                  onClick={() => {
+                    void handleUnarchivePoll(selectedPoll);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-xl hover:bg-indigo-100 transition-colors disabled:opacity-50"
+                >
+                  <ArchiveRestore className="w-3.5 h-3.5" />
+                  Return to Active
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openConfirmAction('delete', selectedPoll)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl hover:bg-red-100 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete Permanently
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => openConfirmAction('archive', selectedPoll)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-neutral-700 bg-white border border-neutral-200 rounded-xl hover:bg-neutral-50 transition-colors"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                Archive
+              </button>
+            )
+          }
+        />
+      )}
+
+      {pendingAction && (
+        <ConfirmModal
+          title={
+            pendingAction.kind === 'delete'
+              ? 'Permanently Delete Poll?'
+              : pendingAction.poll.stage === 'live'
+                ? 'Stop & Archive Live Poll?'
+                : 'Archive Poll?'
+          }
+          description={
+            pendingAction.kind === 'delete' ? (
+              <>
+                <p>
+                  Permanently delete{' '}
+                  <strong className="text-neutral-900">{pendingAction.poll.question}</strong>?
+                </p>
+                <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                  This cannot be undone. Both the poll record and all stored Telegram vote history
+                  will be permanently removed.
+                </p>
+              </>
+            ) : pendingAction.poll.stage === 'live' ? (
+              <>
+                <p>
+                  Archiving{' '}
+                  <strong className="text-neutral-900">{pendingAction.poll.question}</strong> will{' '}
+                  <strong className="text-amber-800">
+                    stop voting in Telegram first and freeze all votes
+                  </strong>
+                  .
+                </p>
+                <p className="text-xs text-neutral-500">
+                  The poll will move to Archived Polls in the Stopped stage so you can inspect or
+                  return it later.
+                </p>
+              </>
+            ) : (
+              <>
+                <p>
+                  Move <strong className="text-neutral-900">{pendingAction.poll.question}</strong>{' '}
+                  to Archived Polls?
+                </p>
+                <p className="text-xs text-neutral-500">
+                  Its{' '}
+                  <strong>
+                    {pendingAction.poll.stage === 'finalized' ? 'Finalized' : 'Stopped'}
+                  </strong>{' '}
+                  Poll Stage will be preserved and you can return it to Active Polls at any time.
+                </p>
+              </>
+            )
+          }
+          confirmLabel={
+            pendingAction.kind === 'delete'
+              ? 'Delete Permanently'
+              : pendingAction.poll.stage === 'live'
+                ? 'Stop & Archive'
+                : 'Archive Poll'
+          }
+          tone={
+            pendingAction.kind === 'delete'
+              ? 'danger'
+              : pendingAction.poll.stage === 'live'
+                ? 'amber'
+                : 'indigo'
+          }
+          isConfirming={isConfirmingAction}
+          error={confirmActionError}
+          onConfirm={handleConfirmPendingAction}
+          onClose={() => {
+            setConfirmActionError(null);
+            setPendingAction(null);
+          }}
+        />
+      )}
+
+      {showImportLegacy && importableLegacyPolls.length > 0 && (
+        <ImportLegacyModal
+          legacyPolls={importableLegacyPolls}
+          defaultChatId={defaultLegacyImportChatId}
+          savedChats={effectiveSettings.savedChats}
+          onImportPoll={handleImportLegacyPoll}
+          onClose={() => setShowImportLegacy(false)}
+        />
+      )}
+
+      {showSettings &&
+        (areSettingsReady ? (
+          <SettingsModal
+            initialSettings={effectiveSettings}
+            initialBotToken={telegramSettings?.tgBotToken ?? ''}
+            onSave={handleSaveSettings}
+            onClose={() => setShowSettings(false)}
+          />
+        ) : (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Loading settings"
+            className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          >
+            <div className="bg-white rounded-2xl shadow-2xl border border-neutral-200 px-6 py-5 flex items-center gap-3 text-sm font-medium text-neutral-600">
+              <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+              Loading settings...
+            </div>
+          </div>
+        ))}
+    </div>
+  );
+}
+
+export function V2App({ adapters }: V2AppProps) {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [isAuthReady, setIsAuthReady] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = adapters.store.subscribeAuth((nextUser) => {
+      setUser(nextUser);
+      setIsAuthReady(true);
+    });
+    return unsubscribe;
+  }, [adapters]);
+
+  const handleSignIn = async () => {
+    setAuthError(null);
+    setIsSigningIn(true);
+    try {
+      await adapters.store.signInWithGoogle();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAuthError(null);
+    await adapters.store.signOut();
+  };
+
+  if (!isAuthReady) {
+    return (
+      <div className="min-h-screen bg-neutral-50 p-4 md:p-8 flex items-center justify-center font-sans text-neutral-900">
+        <div className="flex items-center gap-2 text-sm font-medium text-neutral-500">
+          <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+          Checking session...
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-neutral-50 p-4 md:p-8 flex items-center justify-center font-sans text-neutral-900">
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-neutral-200 p-8 text-center space-y-6">
+          <div className="space-y-1">
+            <h1 className="text-2xl font-bold tracking-tight text-neutral-900">
+              Volleyball Court Bot
+            </h1>
+            <p className="text-sm font-medium text-neutral-500">Telegram Poll Manager</p>
+          </div>
+
+          <p className="text-sm text-neutral-600">
+            Sign in with an authorized organizer Google account to manage weekly polls, rosters, and
+            payments.
+          </p>
+
+          {authError && (
+            <div
+              role="alert"
+              className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700 text-left"
+            >
+              {authError}
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={isSigningIn}
+            onClick={() => {
+              void handleSignIn();
+            }}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-indigo-600 rounded-xl hover:bg-indigo-700 disabled:opacity-60 transition-colors shadow-sm"
+          >
+            {isSigningIn ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <LogIn className="w-4 h-4" />
+            )}
+            Sign In with Google
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAllowlistedUser(user)) {
+    return (
+      <div className="min-h-screen bg-neutral-50 p-4 md:p-8 flex items-center justify-center font-sans text-neutral-900">
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-neutral-200 p-8 text-center space-y-5">
+          <div className="mx-auto w-12 h-12 rounded-2xl bg-red-50 border border-red-100 flex items-center justify-center text-red-600">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+
+          <div className="space-y-1.5">
+            <h1 className="text-xl font-bold tracking-tight text-neutral-900">
+              Access Restricted
+            </h1>
+            <p className="text-sm text-neutral-600">
+              {user.email ? (
+                <>
+                  The account <span className="font-semibold text-neutral-800">{user.email}</span>{' '}
+                  is not authorized to access Volleyball Court Bot.
+                </>
+              ) : (
+                'This account is not authorized to access Volleyball Court Bot.'
+              )}
+            </p>
+            {!user.emailVerified && (
+              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2">
+                A verified Google email address is required.
+              </p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              void handleSignOut();
+            }}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-neutral-700 bg-white border border-neutral-200 rounded-xl hover:bg-neutral-50 transition-colors shadow-sm"
+          >
+            <LogOut className="w-4 h-4" />
+            Sign Out
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return <V2Workspace adapters={adapters} user={user} onSignOut={handleSignOut} />;
+}
+
+export default V2App;

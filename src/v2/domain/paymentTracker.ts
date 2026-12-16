@@ -1,0 +1,623 @@
+import type { RuntimeAdapters, TelegramErrorCode } from '../adapters/types';
+import type { PaymentSummaryRow, PaymentSummaryState, V2Poll } from '../types';
+import { stripLeadingAt } from './formatters';
+import { formatPaymentSummaryHtml, isRealTelegramUserId } from './telegramFormatter';
+
+export type PaymentTrackerSyncStatus =
+  | 'synced'
+  | 'unchanged'
+  | 'message_not_found'
+  | 'telegram_error'
+  | 'missing_bot_token'
+  | 'store_error';
+
+export interface PaymentTrackerResult {
+  ok: boolean;
+  status: PaymentTrackerSyncStatus;
+  poll: V2Poll | null;
+  error?: string;
+  telegramErrorCode?: TelegramErrorCode;
+  canResend?: boolean;
+}
+
+export interface PaymentTrackerMutationOptions {
+  now?: () => number;
+}
+
+export interface UpdatePaymentSummaryHeaderInput {
+  title?: string;
+  instructions?: string;
+}
+
+export interface UpdatePaymentSummaryRowPatch {
+  name?: string;
+  username?: string;
+  amount?: number;
+}
+
+export interface AddPaymentSummaryRowInput {
+  playerId?: string;
+  telegramUserId?: number;
+  name: string;
+  username?: string;
+  amount?: number;
+  paid?: boolean;
+}
+
+const MAX_TELEGRAM_RECONCILE_PASSES = 5;
+
+let paymentRowCounter = 0;
+
+function normalizeAmount(amount: number): number {
+  return Number(Math.max(0, amount).toFixed(2));
+}
+
+function createUniquePaymentRowId(
+  existingRows: readonly PaymentSummaryRow[],
+  preferredPlayerId: string | undefined,
+  now: number,
+): string {
+  const usedIds = new Set(existingRows.map((row) => row.id));
+  if (preferredPlayerId && !usedIds.has(preferredPlayerId)) {
+    return preferredPlayerId;
+  }
+  paymentRowCounter += 1;
+  let candidate = `row_${now}_${paymentRowCounter}`;
+  while (usedIds.has(candidate)) {
+    paymentRowCounter += 1;
+    candidate = `row_${now}_${paymentRowCounter}`;
+  }
+  return candidate;
+}
+
+type PaymentSummaryTransform = (
+  current: PaymentSummaryState,
+) => PaymentSummaryState | null;
+
+/**
+ * Sends the committed Payment Summary HTML to Telegram and reconciles against the
+ * latest committed `v2Polls` state after each `editMessageText` response so an earlier,
+ * slower concurrent edit can never leave Telegram overwritten with stale text.
+ */
+async function syncPaymentSummaryToTelegram(
+  adapters: RuntimeAdapters,
+  botToken: string,
+  initialPoll: V2Poll,
+): Promise<PaymentTrackerResult> {
+  let currentPoll = initialPoll;
+
+  for (let attempt = 0; attempt < MAX_TELEGRAM_RECONCILE_PASSES; attempt += 1) {
+    const summary = currentPoll.paymentSummary;
+    if (!summary) {
+      return {
+        ok: false,
+        status: 'store_error',
+        poll: currentPoll,
+        error: 'This poll does not have an active Payment Summary.',
+      };
+    }
+
+    const chatId = summary.chatId.trim() || currentPoll.chatId.trim();
+    const sentMessageId = summary.messageId;
+    const sentText = summary.renderedText;
+
+    const editResult = await adapters.telegram.editMessageText({
+      botToken,
+      chatId,
+      messageId: sentMessageId,
+      text: sentText,
+      parseMode: 'HTML',
+    });
+
+    const latestPoll = await adapters.store.getV2Poll(currentPoll.id);
+    const latestSummary = latestPoll?.paymentSummary;
+
+    if (editResult.ok || editResult.error.code === 'message_not_modified') {
+      if (
+        latestPoll &&
+        latestSummary &&
+        !latestPoll.archived &&
+        (latestSummary.renderedText !== sentText || latestSummary.messageId !== sentMessageId)
+      ) {
+        currentPoll = latestPoll;
+        continue;
+      }
+
+      return {
+        ok: true,
+        status: 'synced',
+        poll: latestPoll ?? currentPoll,
+      };
+    }
+
+    if (editResult.error.code === 'message_not_found') {
+      if (
+        latestPoll &&
+        latestSummary &&
+        !latestPoll.archived &&
+        latestSummary.messageId !== sentMessageId
+      ) {
+        currentPoll = latestPoll;
+        continue;
+      }
+
+      return {
+        ok: false,
+        status: 'message_not_found',
+        poll: latestPoll ?? currentPoll,
+        error:
+          'The original Payment Summary message was deleted or could not be found in Telegram.',
+        telegramErrorCode: 'message_not_found',
+        canResend: true,
+      };
+    }
+
+    return {
+      ok: false,
+      status: 'telegram_error',
+      poll: latestPoll ?? currentPoll,
+      error: `Telegram update failed: ${editResult.error.message}`,
+      telegramErrorCode: editResult.error.code,
+    };
+  }
+
+  return {
+    ok: true,
+    status: 'synced',
+    poll: currentPoll,
+  };
+}
+
+async function commitAndSyncPaymentSummary(
+  adapters: RuntimeAdapters,
+  pollId: string,
+  transform: PaymentSummaryTransform,
+  options?: PaymentTrackerMutationOptions,
+): Promise<PaymentTrackerResult> {
+  const now = options?.now ?? (() => Date.now());
+  let failureReason: string | null = null;
+  let didChange = false;
+  let observedPoll: V2Poll | null = null;
+
+  let committed: V2Poll | null = null;
+  try {
+    committed = await adapters.store.updateV2PollTransaction(pollId, (current) => {
+      failureReason = null;
+      didChange = false;
+      observedPoll = current;
+
+      if (!current) {
+        failureReason = 'Poll not found.';
+        return null;
+      }
+      if (current.archived) {
+        failureReason =
+          'Archived polls are read-only. Return the poll to Active Polls to edit payments.';
+        return null;
+      }
+      if (current.stage !== 'finalized' || !current.paymentSummary) {
+        failureReason = 'This poll does not have an active Payment Summary.';
+        return null;
+      }
+
+      const nextSummary = transform(current.paymentSummary);
+      if (!nextSummary) {
+        return null;
+      }
+
+      didChange = true;
+      const renderedText = formatPaymentSummaryHtml(nextSummary);
+      return {
+        ...current,
+        paymentSummary: {
+          ...nextSummary,
+          renderedText,
+          updatedAt: now(),
+        },
+      };
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: observedPoll,
+      error: err instanceof Error ? err.message : 'Failed to save payment update.',
+    };
+  }
+
+  if (failureReason) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: observedPoll,
+      error: failureReason,
+    };
+  }
+
+  if (!didChange || !committed?.paymentSummary) {
+    return {
+      ok: true,
+      status: 'unchanged',
+      poll: committed ?? observedPoll,
+    };
+  }
+
+  const telegramSettings = await adapters.store.getTelegramSettings();
+  const botToken = telegramSettings.tgBotToken.trim();
+  if (!botToken) {
+    return {
+      ok: false,
+      status: 'missing_bot_token',
+      poll: committed,
+      error:
+        'Telegram Bot Token is missing in Settings. Changes were saved, but Telegram was not updated.',
+    };
+  }
+
+  return syncPaymentSummaryToTelegram(adapters, botToken, committed);
+}
+
+/**
+ * Toggles a single row's Paid/Unpaid status inside a store transaction and immediately
+ * regenerates & syncs the Telegram Payment Summary from the committed state.
+ */
+export async function togglePaymentRowPaid(
+  adapters: RuntimeAdapters,
+  pollId: string,
+  rowId: string,
+  options?: PaymentTrackerMutationOptions,
+): Promise<PaymentTrackerResult> {
+  return commitAndSyncPaymentSummary(
+    adapters,
+    pollId,
+    (summary) => {
+      const targetIndex = summary.rows.findIndex((row) => row.id === rowId);
+      if (targetIndex === -1) {
+        return null;
+      }
+      const nextRows: PaymentSummaryRow[] = summary.rows.map((row) =>
+        row.id === rowId ? { ...row, paid: !row.paid } : row,
+      );
+      return {
+        ...summary,
+        rows: nextRows,
+      };
+    },
+    options,
+  );
+}
+
+/**
+ * Updates the Payment Summary title and/or payment instructions transactionally.
+ * Skips persistence and Telegram API calls when trimmed values are unchanged.
+ */
+export async function updatePaymentSummaryHeader(
+  adapters: RuntimeAdapters,
+  pollId: string,
+  input: UpdatePaymentSummaryHeaderInput,
+  options?: PaymentTrackerMutationOptions,
+): Promise<PaymentTrackerResult> {
+  return commitAndSyncPaymentSummary(
+    adapters,
+    pollId,
+    (summary) => {
+      const nextTitle =
+        input.title !== undefined ? input.title.trim() : summary.title.trim();
+      const nextInstructions =
+        input.instructions !== undefined
+          ? input.instructions.trim()
+          : summary.instructions.trim();
+
+      if (
+        nextTitle === summary.title.trim() &&
+        nextInstructions === summary.instructions.trim()
+      ) {
+        return null;
+      }
+
+      return {
+        ...summary,
+        title: nextTitle,
+        instructions: nextInstructions,
+      };
+    },
+    options,
+  );
+}
+
+/**
+ * Updates a single Payment Summary row's name, Telegram handle, and/or dollar amount
+ * strictly isolated to `poll.paymentSummary` (never mutating `v2Players` or other rows).
+ * Renaming preserves existing `username` and `telegramUserId`; skips Telegram when unchanged.
+ */
+export async function updatePaymentSummaryRow(
+  adapters: RuntimeAdapters,
+  pollId: string,
+  rowId: string,
+  patch: UpdatePaymentSummaryRowPatch,
+  options?: PaymentTrackerMutationOptions,
+): Promise<PaymentTrackerResult> {
+  return commitAndSyncPaymentSummary(
+    adapters,
+    pollId,
+    (summary) => {
+      const target = summary.rows.find((row) => row.id === rowId);
+      if (!target) {
+        return null;
+      }
+
+      let nextName = target.name;
+      if (patch.name !== undefined) {
+        const trimmedName = patch.name.trim();
+        if (trimmedName.length > 0) {
+          nextName = trimmedName;
+        }
+      }
+
+      const nextUsername =
+        'username' in patch ? stripLeadingAt(patch.username) : target.username;
+
+      let nextAmount = target.amount;
+      if (
+        patch.amount !== undefined &&
+        Number.isFinite(patch.amount) &&
+        patch.amount >= 0
+      ) {
+        nextAmount = normalizeAmount(patch.amount);
+      }
+
+      const currentNormalizedUsername = stripLeadingAt(target.username);
+      if (
+        nextName === target.name &&
+        nextUsername === currentNormalizedUsername &&
+        nextAmount === target.amount
+      ) {
+        return null;
+      }
+
+      const updatedRow: PaymentSummaryRow = {
+        id: target.id,
+        ...(target.playerId ? { playerId: target.playerId } : {}),
+        ...(target.telegramUserId !== undefined
+          ? { telegramUserId: target.telegramUserId }
+          : {}),
+        name: nextName,
+        ...(nextUsername ? { username: nextUsername } : {}),
+        amount: nextAmount,
+        paid: target.paid,
+      };
+
+      return {
+        ...summary,
+        rows: summary.rows.map((row) => (row.id === rowId ? updatedRow : row)),
+      };
+    },
+    options,
+  );
+}
+
+/**
+ * Adds a Player row to the Payment Summary transactionally (inserting alphabetically)
+ * and syncs to Telegram immediately without altering other rows' dollar amounts.
+ */
+export async function addPaymentSummaryRow(
+  adapters: RuntimeAdapters,
+  pollId: string,
+  input: AddPaymentSummaryRowInput,
+  options?: PaymentTrackerMutationOptions,
+): Promise<PaymentTrackerResult> {
+  const cleanedName = input.name.trim();
+  if (!cleanedName) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: null,
+      error: 'Player name is required.',
+    };
+  }
+
+  const now = options?.now ?? (() => Date.now());
+  const cleanedUsername = stripLeadingAt(input.username);
+  const realTelegramUserId = isRealTelegramUserId(input.telegramUserId)
+    ? input.telegramUserId
+    : undefined;
+  const amount =
+    input.amount !== undefined && Number.isFinite(input.amount) && input.amount >= 0
+      ? normalizeAmount(input.amount)
+      : 0;
+
+  return commitAndSyncPaymentSummary(
+    adapters,
+    pollId,
+    (summary) => {
+      const rowId = createUniquePaymentRowId(summary.rows, input.playerId, now());
+      const newRow: PaymentSummaryRow = {
+        id: rowId,
+        ...(input.playerId ? { playerId: input.playerId } : {}),
+        ...(realTelegramUserId !== undefined
+          ? { telegramUserId: realTelegramUserId }
+          : {}),
+        name: cleanedName,
+        ...(cleanedUsername ? { username: cleanedUsername } : {}),
+        amount,
+        paid: input.paid ?? false,
+      };
+
+      const nextRows = [...summary.rows, newRow].sort((a, b) =>
+        a.name.localeCompare(b.name),
+      );
+
+      return {
+        ...summary,
+        rows: nextRows,
+      };
+    },
+    options,
+  );
+}
+
+/**
+ * Removes a row from the Payment Summary transactionally and syncs to Telegram immediately
+ * without altering remaining rows' dollar amounts.
+ */
+export async function removePaymentSummaryRow(
+  adapters: RuntimeAdapters,
+  pollId: string,
+  rowId: string,
+  options?: PaymentTrackerMutationOptions,
+): Promise<PaymentTrackerResult> {
+  return commitAndSyncPaymentSummary(
+    adapters,
+    pollId,
+    (summary) => {
+      const nextRows = summary.rows.filter((row) => row.id !== rowId);
+      if (nextRows.length === summary.rows.length) {
+        return null;
+      }
+      return {
+        ...summary,
+        rows: nextRows,
+      };
+    },
+    options,
+  );
+}
+
+/**
+ * Recovery action when Telegram reports the original Payment Summary message was deleted:
+ * posts a fresh Payment Summary message using the latest committed state, commits the new
+ * `messageId` transactionally onto `v2Polls.paymentSummary`, and reconciles any concurrent
+ * changes that landed while `sendMessage` was in flight.
+ */
+export async function resendPaymentSummary(
+  adapters: RuntimeAdapters,
+  pollId: string,
+  options?: PaymentTrackerMutationOptions,
+): Promise<PaymentTrackerResult> {
+  const now = options?.now ?? (() => Date.now());
+
+  let loadedPoll: V2Poll | null = null;
+  try {
+    loadedPoll = await adapters.store.getV2Poll(pollId);
+  } catch (err) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: null,
+      error: err instanceof Error ? err.message : 'Failed to load Payment Summary.',
+    };
+  }
+  if (!loadedPoll) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: null,
+      error: 'Poll not found.',
+    };
+  }
+  if (loadedPoll.archived) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: loadedPoll,
+      error:
+        'Archived polls are read-only. Return the poll to Active Polls to re-send the Payment Summary.',
+    };
+  }
+  if (loadedPoll.stage !== 'finalized' || !loadedPoll.paymentSummary) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: loadedPoll,
+      error: 'This poll does not have an active Payment Summary.',
+    };
+  }
+
+  const telegramSettings = await adapters.store.getTelegramSettings();
+  const botToken = telegramSettings.tgBotToken.trim();
+  if (!botToken) {
+    return {
+      ok: false,
+      status: 'missing_bot_token',
+      poll: loadedPoll,
+      error: 'Telegram Bot Token is required in Settings to re-send the Payment Summary.',
+      canResend: true,
+    };
+  }
+
+  const chatId = loadedPoll.paymentSummary.chatId.trim() || loadedPoll.chatId.trim();
+  const textToSend = formatPaymentSummaryHtml(loadedPoll.paymentSummary);
+
+  const sendResult = await adapters.telegram.sendMessage({
+    botToken,
+    chatId,
+    text: textToSend,
+    parseMode: 'HTML',
+  });
+
+  if (!sendResult.ok) {
+    return {
+      ok: false,
+      status: 'telegram_error',
+      poll: loadedPoll,
+      error: `Failed to re-send Payment Summary: ${sendResult.error.message}`,
+      telegramErrorCode: sendResult.error.code,
+      canResend: true,
+    };
+  }
+
+  const timestamp = now();
+  let committed: V2Poll | null = null;
+  try {
+    committed = await adapters.store.updateV2PollTransaction(pollId, (current) => {
+      if (
+        !current ||
+        current.archived ||
+        current.stage !== 'finalized' ||
+        !current.paymentSummary
+      ) {
+        return null;
+      }
+      const renderedText = formatPaymentSummaryHtml(current.paymentSummary);
+      return {
+        ...current,
+        paymentSummary: {
+          ...current.paymentSummary,
+          messageId: sendResult.data.messageId,
+          chatId: sendResult.data.chatId,
+          renderedText,
+          sentAt: timestamp,
+          updatedAt: timestamp,
+        },
+      };
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: loadedPoll,
+      error:
+        err instanceof Error ? err.message : 'Failed to save new Payment Summary message ID.',
+    };
+  }
+
+  if (!committed?.paymentSummary) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: loadedPoll,
+      error: 'Failed to update Payment Summary after re-sending.',
+    };
+  }
+
+  // If another organizer committed an edit while `sendMessage` was in flight, sync the fresh message.
+  if (committed.paymentSummary.renderedText !== textToSend) {
+    return syncPaymentSummaryToTelegram(adapters, botToken, committed);
+  }
+
+  return {
+    ok: true,
+    status: 'synced',
+    poll: committed,
+  };
+}
