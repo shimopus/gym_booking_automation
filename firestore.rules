@@ -7,11 +7,14 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Check if the user is an admin
+    // Check if the user is an allowlisted verified organizer
     function isAdmin() {
-      return isAuthenticated() && request.auth.token.email == "shimopus@gmail.com" && request.auth.token.email_verified == true;
+      return isAuthenticated()
+        && request.auth.token.email in ["shimopus@gmail.com", "oulmacheva.a@gmail.com"]
+        && request.auth.token.email_verified == true;
     }
 
+    // Legacy collections
     match /polls/{pollId} {
       allow read, write: if isAdmin();
     }
@@ -24,11 +27,25 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
+    // Shared Telegram sync collections (Legacy + v2)
     match /rawUpdates/{updateId} {
       allow read, write: if isAdmin();
     }
 
     match /settings/{settingId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Clean v2 collections
+    match /v2Polls/{pollId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /v2Players/{playerId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /v2Settings/{settingId} {
       allow read, write: if isAdmin();
     }
   }
