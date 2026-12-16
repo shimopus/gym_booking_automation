@@ -12,7 +12,7 @@ Help authorized organizers run group volleyball sign-ups through Telegram: creat
 
 ## 1. Access, Settings & Player Directory
 - **Allowlisted Multi-Admin Access & Cloud Sync:** Access is restricted to a hardcoded allowlist of authorized Google accounts (`shimopus@gmail.com`, `oulmacheva.a@gmail.com`). All polls, players, and settings stay synced in the cloud across devices and organizers.
-- **Data Continuity:** Existing active polls, settings, and bot configuration must carry over seamlessly without losing data or disrupting ongoing polls. *(See [ADR 0002: Client-Only SPA on Existing Firebase Project](./adr/0002-client-only-firebase-stack.md).)*
+- **Data Continuity & Rollout Safety:** The rewrite launches side-by-side with the legacy app behind a top-bar switcher (defaulting to Legacy initially), sharing `rawUpdates` and `settings/telegram` while using clean `v2` collections (`v2Polls`, `v2Players`, `v2Settings`) and a temporary bridge for automatic New→Legacy fallback and explicit Legacy→New import of active polls. *(See [ADR 0002](./adr/0002-client-only-firebase-stack.md) and [ADR 0003](./adr/0003-side-by-side-rewrite-coexistence.md).)*
 - **Configurable Settings:**
   - **Telegram Bot Token:** Connects the app to the group's bot.
   - **Target Group Chats:** Manage saved Telegram chats and choose which chat receives polls and messages.
@@ -34,7 +34,7 @@ Help authorized organizers run group volleyball sign-ups through Telegram: creat
   - Each session's **court price** is calculated automatically from duration × hourly rate.
   - Adding another option copies the previous option's date, start time, and duration to speed up entry; individual options can be cleared or removed.
 - **Consistent Formatting & Confirmation Preview:** Formats each option cleanly (e.g., `Tue 12/15 | 8PM - 10PM | VB1`) and shows a Telegram-style confirmation preview before publishing.
-- **Smart Single-Option Handling:** Polls are sent as public, multi-answer polls. If only one session is entered, a `"Can't make it ❌"` option is added automatically so Telegram accepts the poll.
+- **Smart Single-Option Handling:** Polls are sent as public, multi-answer polls. If only one Session is entered, a `"Can't make it ❌"` **Fallback Option** is shown upfront in the preview and sent directly on the first request; it has no Court Price and is automatically excluded from Rosters, Lineups, and cost splits.
 
 ---
 
@@ -48,15 +48,15 @@ Help authorized organizers run group volleyball sign-ups through Telegram: creat
 ---
 
 ## 4. Archiving & Returning Polls from Archive
-- **Archive Poll:** Move any finished or unwanted poll out of the active list into the archive (with confirmation).
-- **Browse & Restore from Archive:** Switch to or reveal archived polls at any time, **return (unarchive)** any poll back to the active list, or permanently delete it (with confirmation).
+- **Archive Poll:** Move any finished or unwanted poll out of the active list into the archive (with confirmation). Archiving a `Live` poll stops voting in Telegram first (clearly noted in the confirmation) so archived polls are always closed and frozen.
+- **Browse & Restore from Archive:** Switch to or reveal archived polls at any time, **return (unarchive)** any poll back to the active list (as `Stopped` or `Finalized`), or permanently delete it (with confirmation).
 
 ---
 
 ## 5. Stopping a Poll, Preparing Rosters & Publishing
 - **Clear Stop-Before-Edit Requirement:** While a poll is still live, votes are read-only and it is clearly communicated that the poll must be **stopped** before making roster changes.
 - **Stopping a Poll:** Closes voting in Telegram, fetches any last-second votes, and unlocks the unified roster preparation and publishing workflow.
-- **Choose Sessions to Include or Exclude:** Any number of players per session is allowed (no fixed 12/18 caps). Organizers explicitly select which poll options go into the final lineup and exclude any options that shouldn't be scheduled.
+- **Choose Sessions to Include or Exclude:** No fixed 12/18 caps; organizers explicitly select which Sessions go into the final Lineups and exclude any Sessions that shouldn't be scheduled. Publishing requires **at least 3 selected players** per included Session (blocking sessions with ≤ 2 players until more players are added or the Session is excluded).
 - **Confirm or Override Court Price per Session:** Each session carries a set court price (saved automatically when adjusted).
 - **Adjust Session Rosters (Unified with Review & Publishing):**
   - **Reorder players** within a session to adjust lineup order.
@@ -113,7 +113,7 @@ Preserve the clean, lightweight, modern aesthetic of the current app:
 - **Editing published lineups after sending** (e.g., substituting a sick player post-publish — deferred for a future iteration).
 - **Restoring polls from Telegram links or message IDs.**
 - **Standalone Message Editor tab:** Payment updates live directly inside each poll.
-- **Fixed 12/18 player caps & "Ignore minimums" debug toggle:** Replaced by explicit session include/exclude and per-player selection with any headcount allowed.
+- **Fixed 12/18 player caps & "Ignore minimums" debug toggle:** Replaced by explicit Session include/exclude and per-player selection (with a minimum of 3 selected players per included Session).
 - **Separate Trash bin & undo banners:** Replaced by **Archive** and **Return from Archive**.
 - **Raw free-form text editing on payment summaries:** Replaced by structured header and player controls so manual edits and paid checkmarks never conflict.
 - **Separate full-screen "Manage Votes" overlay:** Replaced by unified roster editing as part of preparing and publishing lineups once a poll is stopped.

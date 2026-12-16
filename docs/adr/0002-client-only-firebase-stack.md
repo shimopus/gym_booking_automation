@@ -1,10 +1,10 @@
 ---
-status: accepted
+status: accepted (collection layout superseded by ADR-0003)
 ---
 
 # Client-Only SPA on Existing Firebase Project with Schema Continuity
 
-The rewrite stays a client-only React + TypeScript + Vite + Tailwind SPA backed by the existing Firebase project (Google Auth + Cloud Firestore) with no custom backend server, keeping `polls`, `rawUpdates`, and `settings/telegram` backward-compatible so ongoing polls and settings continue working without migration downtime.
+The rewrite stays a client-only React + TypeScript + Vite + Tailwind SPA backed by the existing Firebase project (Google Auth + Cloud Firestore) with no custom backend server, keeping `rawUpdates` and `settings/telegram` shared with the legacy app while using clean `v2` collections for rewrite data during side-by-side rollout. *(See [ADR 0003](./0003-side-by-side-rewrite-coexistence.md) for the updated collection layout, Legacy ↔ New switcher, and fallback bridge.)*
 
 ## Context
 
