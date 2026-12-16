@@ -10,7 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { normalizeHandle } from '../constants';
+import { DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE, normalizeHandle } from '../constants';
 import { stripLeadingAt } from '../domain/formatters';
 import type { CreateManualPlayerInput } from '../domain/playerDirectory';
 import {
@@ -76,9 +76,15 @@ export function SettingsModal({
   const [paymentInstructions, setPaymentInstructions] = useState(
     initialSettings.paymentInstructions,
   );
+  const [paymentInstructionsTemplate, setPaymentInstructionsTemplate] = useState(
+    initialSettings.paymentInstructionsTemplate ?? DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE,
+  );
 
   const [organizers, setOrganizers] = useState<OrganizerConfig[]>(() =>
     normalizeOrganizers(initialSettings.organizers ?? []),
+  );
+  const [defaultCollectorPlayerId, setDefaultCollectorPlayerId] = useState(
+    initialSettings.defaultCollectorPlayerId ?? '',
   );
   const [legacyHandles, setLegacyHandles] = useState<string[]>(() => {
     const coveredHandles = new Set(
@@ -196,6 +202,17 @@ export function SettingsModal({
   const handleRemoveOrganizer = (playerId: string) => {
     setOrganizerError(null);
     setOrganizers((prev) => prev.filter((org) => org.playerId !== playerId));
+    if (defaultCollectorPlayerId === playerId) {
+      setDefaultCollectorPlayerId('');
+    }
+  };
+
+  const handleUpdateOrganizerZelle = (playerId: string, nextZelle: string) => {
+    setOrganizers((prev) =>
+      prev.map((org) =>
+        org.playerId === playerId ? { ...org, zelle: nextZelle } : org,
+      ),
+    );
   };
 
   const handleRemoveLegacyHandle = (handle: string) => {
@@ -233,6 +250,13 @@ export function SettingsModal({
           ? activeChatId
           : cleanedChats[0].id;
 
+    const normalizedOrganizers = normalizeOrganizers(organizers);
+    const resolvedDefaultCollectorPlayerId =
+      defaultCollectorPlayerId &&
+      normalizedOrganizers.some((org) => org.playerId === defaultCollectorPlayerId)
+        ? defaultCollectorPlayerId
+        : undefined;
+
     const nextSettings: V2AppSettings = {
       savedChats: cleanedChats,
       activeChatId: resolvedActiveChatId,
@@ -240,8 +264,12 @@ export function SettingsModal({
       courts: courts.map((court) => court.trim()).filter((court) => court.length > 0),
       paymentSummaryTitle: paymentSummaryTitle.trim(),
       paymentInstructions: paymentInstructions.trim(),
+      paymentInstructionsTemplate: paymentInstructionsTemplate.trim(),
       organizerHandles: normalizeHandles(legacyHandles),
-      organizers: normalizeOrganizers(organizers),
+      organizers: normalizedOrganizers,
+      ...(resolvedDefaultCollectorPlayerId
+        ? { defaultCollectorPlayerId: resolvedDefaultCollectorPlayerId }
+        : {}),
       defaultPollQuestion: defaultPollQuestion.trim(),
     };
 
@@ -601,10 +629,31 @@ export function SettingsModal({
 
               <div>
                 <label
+                  htmlFor="v2-payment-instructions-template"
+                  className="block text-sm font-medium text-neutral-700 mb-1.5"
+                >
+                  Payment Instructions Template
+                </label>
+                <input
+                  id="v2-payment-instructions-template"
+                  type="text"
+                  value={paymentInstructionsTemplate}
+                  onChange={(event) => setPaymentInstructionsTemplate(event.target.value)}
+                  placeholder="Деньги переводим по Zelle: {zelle}"
+                  className="w-full px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                />
+                <p className="text-xs text-neutral-500 mt-1.5">
+                  Auto-fills Payment Summary instructions using the selected Collector&apos;s Zelle
+                  in place of <code className="font-mono text-neutral-700">{'{zelle}'}</code>.
+                </p>
+              </div>
+
+              <div>
+                <label
                   htmlFor="v2-payment-instructions"
                   className="block text-sm font-medium text-neutral-700 mb-1.5"
                 >
-                  Payment Instructions
+                  Fallback Payment Instructions
                 </label>
                 <textarea
                   id="v2-payment-instructions"
@@ -613,6 +662,10 @@ export function SettingsModal({
                   onChange={(event) => setPaymentInstructions(event.target.value)}
                   className="w-full px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none resize-y"
                 />
+                <p className="text-xs text-neutral-500 mt-1.5">
+                  Used when the selected Collector has no Zelle value configured (or no Organizers
+                  have Zelle set).
+                </p>
               </div>
 
               <div className="space-y-3 pt-1">
@@ -622,7 +675,8 @@ export function SettingsModal({
                   </span>
                   <p className="text-xs text-neutral-500 mt-0.5">
                     Selected Players are automatically marked Paid (✅) when generating Payment
-                    Summaries (matched by Player, Telegram User ID, or @handle).
+                    Summaries. Add a Zelle phone or email and pick a default Collector to automate
+                    payment instructions.
                   </p>
                 </div>
 
@@ -633,36 +687,76 @@ export function SettingsModal({
                   </p>
                 ) : (
                   <ul aria-label="Organizers" className="space-y-2">
-                    {organizers.map((organizer) => (
-                      <li
-                        key={organizer.playerId}
-                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-50/50 border border-emerald-200"
-                      >
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-                          <span className="text-sm font-semibold text-neutral-900">
-                            {organizer.name}
-                          </span>
-                          {organizer.username && (
-                            <span className="text-xs font-medium text-emerald-700">
-                              @{organizer.username}
-                            </span>
-                          )}
-                          {isRealTelegramUserId(organizer.telegramUserId) && (
-                            <span className="text-xs font-mono text-neutral-500">
-                              ID: {organizer.telegramUserId}
-                            </span>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveOrganizer(organizer.playerId)}
-                          aria-label={`Remove organizer ${organizer.name}`}
-                          className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0"
+                    {organizers.map((organizer) => {
+                      const isDefaultCollector =
+                        defaultCollectorPlayerId === organizer.playerId;
+                      return (
+                        <li
+                          key={organizer.playerId}
+                          className={`space-y-2 px-3 py-2.5 rounded-xl border transition-colors ${
+                            isDefaultCollector
+                              ? 'bg-emerald-50/70 border-emerald-300'
+                              : 'bg-emerald-50/40 border-emerald-200'
+                          }`}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </li>
-                    ))}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                              <input
+                                type="radio"
+                                name="v2-default-collector"
+                                checked={isDefaultCollector}
+                                onChange={() =>
+                                  setDefaultCollectorPlayerId(organizer.playerId)
+                                }
+                                aria-label={`Select ${organizer.name} as default collector`}
+                                className="h-4 w-4 text-indigo-600 border-neutral-300 focus:ring-indigo-500 shrink-0"
+                              />
+                              <span className="text-sm font-semibold text-neutral-900">
+                                {organizer.name}
+                              </span>
+                              {organizer.username && (
+                                <span className="text-xs font-medium text-emerald-700">
+                                  @{organizer.username}
+                                </span>
+                              )}
+                              {isRealTelegramUserId(organizer.telegramUserId) && (
+                                <span className="text-xs font-mono text-neutral-500">
+                                  ID: {organizer.telegramUserId}
+                                </span>
+                              )}
+                              {isDefaultCollector && (
+                                <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">
+                                  Default collector
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveOrganizer(organizer.playerId)}
+                              aria-label={`Remove organizer ${organizer.name}`}
+                              className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          <div className="pl-6">
+                            <input
+                              type="text"
+                              value={organizer.zelle ?? ''}
+                              onChange={(event) =>
+                                handleUpdateOrganizerZelle(
+                                  organizer.playerId,
+                                  event.target.value,
+                                )
+                              }
+                              aria-label={`Zelle for ${organizer.name}`}
+                              placeholder="Zelle phone or email (optional)"
+                              className="w-full px-2.5 py-1.5 text-xs text-neutral-900 bg-white border border-neutral-200 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                            />
+                          </div>
+                        </li>
+                      );
+                    })}
                     {legacyHandles.map((handle) => (
                       <li
                         key={`legacy-${handle}`}

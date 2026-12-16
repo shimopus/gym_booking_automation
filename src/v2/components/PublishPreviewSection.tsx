@@ -6,6 +6,7 @@ import {
   Loader2,
   Send,
 } from 'lucide-react';
+import { DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE } from '../constants';
 import { formatCurrency, stripLeadingAt } from '../domain/formatters';
 import type { PublishPollResult } from '../domain/publishPoll';
 import {
@@ -16,9 +17,12 @@ import {
   buildInitialPaymentSummaryState,
   isRealTelegramUserId,
   MISSING_PRICE_WARNING_TEXT,
+  renderPaymentInstructions,
+  resolveDefaultCollector,
+  resolveDefaultPaymentInstructions,
   type TelegramPlayerMentionInput,
 } from '../domain/telegramFormatter';
-import type { V2AppSettings, V2Poll } from '../types';
+import type { OrganizerConfig, V2AppSettings, V2Poll } from '../types';
 
 export interface PublishPreviewSectionProps {
   poll: V2Poll;
@@ -51,6 +55,27 @@ function PreviewPlayerMention({ player }: { player: TelegramPlayerMentionInput }
   return <span>{player.name}</span>;
 }
 
+function inferSelectedCollectorId(
+  draftPaymentInstructions: string | undefined,
+  organizers: readonly OrganizerConfig[],
+  template: string,
+  fallbackInstructions: string,
+  defaultCollectorId: string,
+): string {
+  if (draftPaymentInstructions !== undefined) {
+    const matched = organizers.find(
+      (organizer) =>
+        Boolean(organizer.zelle?.trim()) &&
+        renderPaymentInstructions(template, organizer.zelle, fallbackInstructions) ===
+          draftPaymentInstructions,
+    );
+    if (matched) {
+      return matched.playerId;
+    }
+  }
+  return defaultCollectorId;
+}
+
 export function PublishPreviewSection({
   poll,
   calculation,
@@ -59,6 +84,21 @@ export function PublishPreviewSection({
   onUpdatePoll,
   onPublish,
 }: PublishPreviewSectionProps) {
+  const organizers = useMemo(() => settings.organizers ?? [], [settings.organizers]);
+  const hasOrganizerWithZelle = useMemo(
+    () => organizers.some((organizer) => Boolean(organizer.zelle?.trim())),
+    [organizers],
+  );
+  const paymentTemplate =
+    settings.paymentInstructionsTemplate !== undefined
+      ? settings.paymentInstructionsTemplate
+      : DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE;
+  const defaultCollector = useMemo(() => resolveDefaultCollector(settings), [settings]);
+  const defaultInstructions = useMemo(
+    () => resolveDefaultPaymentInstructions(settings),
+    [settings],
+  );
+
   const initialTitle =
     poll.draftPaymentTitle !== undefined
       ? poll.draftPaymentTitle
@@ -66,14 +106,24 @@ export function PublishPreviewSection({
   const initialInstructions =
     poll.draftPaymentInstructions !== undefined
       ? poll.draftPaymentInstructions
-      : settings.paymentInstructions;
+      : defaultInstructions;
 
   const [draftTitle, setDraftTitle] = useState<string>(initialTitle);
   const [draftInstructions, setDraftInstructions] = useState<string>(initialInstructions);
+  const [selectedCollectorId, setSelectedCollectorId] = useState<string>(() =>
+    inferSelectedCollectorId(
+      poll.draftPaymentInstructions,
+      organizers,
+      paymentTemplate,
+      settings.paymentInstructions,
+      defaultCollector?.playerId ?? '',
+    ),
+  );
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
   const titleFocusedRef = useRef(false);
   const instructionsFocusedRef = useRef(false);
+  const lastPollIdRef = useRef(poll.id);
 
   useEffect(() => {
     if (titleFocusedRef.current) return;
@@ -89,9 +139,37 @@ export function PublishPreviewSection({
     const nextInstructions =
       poll.draftPaymentInstructions !== undefined
         ? poll.draftPaymentInstructions
-        : settings.paymentInstructions;
+        : defaultInstructions;
     setDraftInstructions(nextInstructions);
-  }, [poll.id, poll.draftPaymentInstructions, settings.paymentInstructions]);
+  }, [poll.id, poll.draftPaymentInstructions, defaultInstructions]);
+
+  useEffect(() => {
+    const defaultId = defaultCollector?.playerId ?? '';
+    const pollChanged = lastPollIdRef.current !== poll.id;
+    lastPollIdRef.current = poll.id;
+    setSelectedCollectorId((prev) => {
+      if (poll.draftPaymentInstructions === undefined) {
+        return defaultId;
+      }
+      if (!pollChanged && prev && organizers.some((org) => org.playerId === prev)) {
+        return prev;
+      }
+      return inferSelectedCollectorId(
+        poll.draftPaymentInstructions,
+        organizers,
+        paymentTemplate,
+        settings.paymentInstructions,
+        defaultId,
+      );
+    });
+  }, [
+    poll.id,
+    poll.draftPaymentInstructions,
+    defaultCollector?.playerId,
+    organizers,
+    paymentTemplate,
+    settings.paymentInstructions,
+  ]);
 
   const sentOptionIndices = useMemo(
     () => new Set((poll.publishedLineups ?? []).map((lineup) => lineup.optionIndex)),
@@ -168,6 +246,21 @@ export function PublishPreviewSection({
     }
   };
 
+  const handleCollectorChange = (nextCollectorId: string) => {
+    setSelectedCollectorId(nextCollectorId);
+    const chosen = organizers.find((organizer) => organizer.playerId === nextCollectorId);
+    const nextInstructions = renderPaymentInstructions(
+      paymentTemplate,
+      chosen?.zelle,
+      settings.paymentInstructions,
+    );
+    setDraftInstructions(nextInstructions);
+    void onUpdatePoll((current) => ({
+      ...current,
+      draftPaymentInstructions: nextInstructions,
+    }));
+  };
+
   const handleInstructionsChange = (value: string) => {
     setDraftInstructions(value);
   };
@@ -177,7 +270,7 @@ export function PublishPreviewSection({
     const persistedInstructions =
       poll.draftPaymentInstructions !== undefined
         ? poll.draftPaymentInstructions
-        : settings.paymentInstructions;
+        : defaultInstructions;
     if (draftInstructions !== persistedInstructions) {
       void onUpdatePoll((current) => ({
         ...current,
@@ -290,6 +383,31 @@ export function PublishPreviewSection({
             <span className="text-[10px] font-medium text-neutral-400">App only</span>
           </div>
         </div>
+
+        {hasOrganizerWithZelle && (
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 bg-neutral-50 border border-neutral-200 rounded-xl px-3 py-2">
+            <label
+              htmlFor={`payment-collector-${poll.id}`}
+              className="text-xs font-semibold text-neutral-600 shrink-0"
+            >
+              Collector (Organizer)
+            </label>
+            <select
+              id={`payment-collector-${poll.id}`}
+              value={selectedCollectorId}
+              onChange={(event) => handleCollectorChange(event.target.value)}
+              disabled={isPublishing}
+              className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-medium text-neutral-900 bg-white border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 disabled:bg-neutral-50"
+            >
+              {organizers.map((organizer) => (
+                <option key={organizer.playerId} value={organizer.playerId}>
+                  {organizer.name}
+                  {organizer.zelle ? ` (${organizer.zelle})` : ' (no Zelle — fallback)'}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="space-y-1">
