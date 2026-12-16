@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Loader2, LogIn, LogOut, Plus, Send, Settings, ShieldAlert, X } from 'lucide-react';
+import { Loader2, LogIn, LogOut, Plus, Send, Settings, ShieldAlert } from 'lucide-react';
 import type { RuntimeAdapters } from './adapters/types';
+import { SettingsModal } from './components/SettingsModal';
 import { isAllowlistedUser } from './constants';
+import { resolveV2Settings } from './domain/settings';
 import type { AuthUser, SharedTelegramSettings, V2AppSettings, V2Poll } from './types';
 
 export interface V2AppProps {
@@ -22,13 +24,21 @@ function V2Workspace({
   const [activeTab, setActiveTab] = useState<MainTab>('polls');
   const [showSettings, setShowSettings] = useState(false);
   const [polls, setPolls] = useState<V2Poll[]>([]);
-  const [_appSettings, setAppSettings] = useState<V2AppSettings | null>(null);
-  const [_telegramSettings, setTelegramSettings] = useState<SharedTelegramSettings | null>(null);
+  const [appSettings, setAppSettings] = useState<V2AppSettings | null>(null);
+  const [telegramSettings, setTelegramSettings] = useState<SharedTelegramSettings | null>(null);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [telegramLoaded, setTelegramLoaded] = useState(false);
 
   useEffect(() => {
     const unsubPolls = adapters.store.subscribeV2Polls(setPolls);
-    const unsubSettings = adapters.store.subscribeV2Settings(setAppSettings);
-    const unsubTelegram = adapters.store.subscribeTelegramSettings(setTelegramSettings);
+    const unsubSettings = adapters.store.subscribeV2Settings((next) => {
+      setAppSettings(next);
+      setSettingsLoaded(true);
+    });
+    const unsubTelegram = adapters.store.subscribeTelegramSettings((next) => {
+      setTelegramSettings(next);
+      setTelegramLoaded(true);
+    });
 
     return () => {
       unsubPolls();
@@ -37,7 +47,16 @@ function V2Workspace({
     };
   }, [adapters]);
 
+  const effectiveSettings = resolveV2Settings(appSettings);
+  const areSettingsReady = settingsLoaded && telegramLoaded;
   const activePolls = polls.filter((poll) => !poll.archived);
+
+  const handleSaveSettings = async (nextSettings: V2AppSettings, nextBotToken: string) => {
+    await Promise.all([
+      adapters.store.saveV2Settings(nextSettings),
+      adapters.store.saveTelegramSettings({ tgBotToken: nextBotToken }),
+    ]);
+  };
 
   return (
     <div className="min-h-screen bg-neutral-50 p-4 md:p-8 font-sans text-neutral-900">
@@ -161,33 +180,27 @@ function V2Workspace({
         </main>
       </div>
 
-      {showSettings && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="v2-settings-title"
-          className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-        >
-          <div className="bg-white rounded-2xl shadow-2xl border border-neutral-200 w-full max-w-lg overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-200">
-              <h2 id="v2-settings-title" className="text-lg font-bold text-neutral-900">
-                Settings
-              </h2>
-              <button
-                type="button"
-                onClick={() => setShowSettings(false)}
-                aria-label="Close settings"
-                className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100 transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-6 text-sm text-neutral-600">
-              Bot, saved chats, court list, pricing, and payment defaults will be configured here.
+      {showSettings &&
+        (areSettingsReady ? (
+          <SettingsModal
+            initialSettings={effectiveSettings}
+            initialBotToken={telegramSettings?.tgBotToken ?? ''}
+            onSave={handleSaveSettings}
+            onClose={() => setShowSettings(false)}
+          />
+        ) : (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Loading settings"
+            className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          >
+            <div className="bg-white rounded-2xl shadow-2xl border border-neutral-200 px-6 py-5 flex items-center gap-3 text-sm font-medium text-neutral-600">
+              <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+              Loading settings...
             </div>
           </div>
-        </div>
-      )}
+        ))}
     </div>
   );
 }
