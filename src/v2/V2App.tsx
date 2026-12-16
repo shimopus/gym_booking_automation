@@ -11,12 +11,14 @@ import {
   Settings,
   ShieldAlert,
   Trash2,
+  Users,
 } from 'lucide-react';
 import type { RuntimeAdapters } from './adapters/types';
 import { ActivePollsTab } from './components/ActivePollsTab';
 import { ConfirmModal } from './components/ConfirmModal';
 import { CreatePollTab } from './components/CreatePollTab';
 import { ImportLegacyModal } from './components/ImportLegacyModal';
+import { ManagePlayersModal } from './components/ManagePlayersModal';
 import { PaymentTrackerView } from './components/PaymentTrackerView';
 import { PollDetailModal } from './components/PollDetailModal';
 import { PublishPreviewSection } from './components/PublishPreviewSection';
@@ -33,12 +35,16 @@ import {
   updatePaymentSummaryRow,
 } from './domain/paymentTracker';
 import {
+  applyPlayerMutationPlan,
   createManualPlayerRecord,
   extractTelegramVoterCandidates,
   planTelegramVoterReconciliation,
   reconcileTelegramVotersToStore,
   type CreateManualPlayerInput,
+  type CreateManualPlayerResult,
+  type PlayerDirectoryMutationPlan,
 } from './domain/playerDirectory';
+import { isRealTelegramUserId } from './domain/telegramFormatter';
 import {
   archivePoll,
   permanentlyDeleteArchivedPoll,
@@ -68,6 +74,46 @@ import type {
 
 const AUTO_REFRESH_INTERVAL_MS = 30_000;
 
+function buildVoterCandidateSignatures(
+  polls: readonly V2Poll[],
+  rawUpdatesByPoll: Readonly<Record<string, readonly StoredRawUpdate[]>>,
+): Map<number, string> {
+  const sigById = new Map<number, string>();
+
+  const sortedPolls = [...polls].sort((a, b) => a.createdAt - b.createdAt);
+  for (const poll of sortedPolls) {
+    if (!poll.rosterPlayers) continue;
+    for (const entry of Object.values(poll.rosterPlayers)) {
+      if (!isRealTelegramUserId(entry.telegramUserId)) continue;
+      sigById.set(
+        entry.telegramUserId,
+        `poll:${poll.id}:${poll.createdAt}:${entry.name}:${entry.username ?? ''}`,
+      );
+    }
+  }
+
+  const allUpdates: StoredRawUpdate[] = [];
+  for (const updates of Object.values(rawUpdatesByPoll)) {
+    for (const update of updates) {
+      if (update.poll_answer) {
+        allUpdates.push(update);
+      }
+    }
+  }
+  allUpdates.sort((a, b) => a.update_id - b.update_id);
+
+  for (const update of allUpdates) {
+    const answer = update.poll_answer;
+    if (!answer) continue;
+    sigById.set(
+      answer.user.id,
+      `update:${update.update_id}:${answer.user.first_name}:${answer.user.last_name ?? ''}:${answer.user.username ?? ''}`,
+    );
+  }
+
+  return sigById;
+}
+
 export interface V2AppProps {
   adapters: RuntimeAdapters;
 }
@@ -92,6 +138,7 @@ function V2Workspace({
   const [activeTab, setActiveTab] = useState<MainTab>('polls');
   const [pollView, setPollView] = useState<PollListView>('active');
   const [showSettings, setShowSettings] = useState(false);
+  const [showPlayers, setShowPlayers] = useState(false);
   const [showImportLegacy, setShowImportLegacy] = useState(false);
   const [polls, setPolls] = useState<V2Poll[]>([]);
   const [players, setPlayers] = useState<Player[]>([]);
@@ -120,6 +167,7 @@ function V2Workspace({
   const autoClosingPollIdsRef = useRef<Set<string>>(new Set());
   const reconcilingPlayersRef = useRef(false);
   const pendingReconcileRef = useRef(false);
+  const reconciledCandidateSigRef = useRef<Map<number, string>>(new Map());
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -129,6 +177,7 @@ function V2Workspace({
   }, []);
 
   useEffect(() => {
+    reconciledCandidateSigRef.current.clear();
     const unsubPolls = adapters.store.subscribeV2Polls(setPolls);
     const unsubPlayers = adapters.store.subscribeV2Players((next) => {
       setPlayers(next);
@@ -205,6 +254,8 @@ function V2Workspace({
 
   // Auto-upsert observed Telegram voters into the Central Player Directory (`v2Players`)
   // and automatically merge matching manual Player @handles without duplicates.
+  // Tracks reconciled observation signatures per Telegram ID so manual edits or deletions
+  // in the Players modal are never reverted by already-processed poll snapshots/updates.
   useEffect(() => {
     if (!playersLoaded) {
       return;
@@ -219,20 +270,44 @@ function V2Workspace({
       return;
     }
 
-    const plan = planTelegramVoterReconciliation(players, candidates);
+    const signatures = buildVoterCandidateSignatures(polls, rawUpdatesByPoll);
+    const unseenCandidates = candidates.filter((candidate) => {
+      const nextSig = signatures.get(candidate.telegramUserId);
+      return nextSig !== reconciledCandidateSigRef.current.get(candidate.telegramUserId);
+    });
+    if (unseenCandidates.length === 0) {
+      return;
+    }
+
+    const plan = planTelegramVoterReconciliation(players, unseenCandidates);
     if (plan.upserts.length === 0 && plan.deleteIds.length === 0) {
+      for (const candidate of unseenCandidates) {
+        const nextSig = signatures.get(candidate.telegramUserId);
+        if (nextSig !== undefined) {
+          reconciledCandidateSigRef.current.set(candidate.telegramUserId, nextSig);
+        }
+      }
       return;
     }
 
     reconcilingPlayersRef.current = true;
     pendingReconcileRef.current = false;
-    void reconcileTelegramVotersToStore(adapters.store, players, candidates).finally(() => {
-      reconcilingPlayersRef.current = false;
-      if (pendingReconcileRef.current && isMountedRef.current) {
-        pendingReconcileRef.current = false;
-        setReconcileTick((prev) => prev + 1);
-      }
-    });
+    void reconcileTelegramVotersToStore(adapters.store, players, unseenCandidates)
+      .then(() => {
+        for (const candidate of unseenCandidates) {
+          const nextSig = signatures.get(candidate.telegramUserId);
+          if (nextSig !== undefined) {
+            reconciledCandidateSigRef.current.set(candidate.telegramUserId, nextSig);
+          }
+        }
+      })
+      .finally(() => {
+        reconcilingPlayersRef.current = false;
+        if (pendingReconcileRef.current && isMountedRef.current) {
+          pendingReconcileRef.current = false;
+          setReconcileTick((prev) => prev + 1);
+        }
+      });
   }, [adapters.store, players, playersLoaded, polls, rawUpdatesByPoll, reconcileTick]);
 
   // If a Live poll's rawUpdates already contain an external poll.is_closed event, auto-freeze it.
@@ -331,6 +406,31 @@ function V2Workspace({
         await adapters.store.saveV2Player(player);
       }
       return player;
+    },
+    [adapters.store],
+  );
+
+  const handleCreateDirectoryPlayer = useCallback(
+    async (input: CreateManualPlayerInput): Promise<CreateManualPlayerResult> => {
+      const result = createManualPlayerRecord(input, playersRef.current);
+      if (result.isNew) {
+        await adapters.store.saveV2Player(result.player);
+      }
+      return result;
+    },
+    [adapters.store],
+  );
+
+  const handleApplyPlayerMutation = useCallback(
+    async (plan: PlayerDirectoryMutationPlan): Promise<void> => {
+      await applyPlayerMutationPlan(adapters.store, plan);
+    },
+    [adapters.store],
+  );
+
+  const handleDeleteDirectoryPlayer = useCallback(
+    async (playerId: string): Promise<void> => {
+      await adapters.store.deleteV2Player(playerId);
     },
     [adapters.store],
   );
@@ -456,6 +556,15 @@ function V2Workspace({
             >
               <LogOut className="w-4 h-4" />
               Sign Out
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPlayers(true)}
+              title="Manage Players"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-neutral-700 bg-white border border-neutral-200 rounded-xl hover:bg-neutral-50 transition-colors shadow-sm"
+            >
+              <Users className="w-4 h-4 text-neutral-600" />
+              Players
             </button>
             <button
               type="button"
@@ -796,6 +905,16 @@ function V2Workspace({
           savedChats={effectiveSettings.savedChats}
           onImportPoll={handleImportLegacyPoll}
           onClose={() => setShowImportLegacy(false)}
+        />
+      )}
+
+      {showPlayers && (
+        <ManagePlayersModal
+          players={players}
+          onCreatePlayer={handleCreateDirectoryPlayer}
+          onApplyMutation={handleApplyPlayerMutation}
+          onDeletePlayer={handleDeleteDirectoryPlayer}
+          onClose={() => setShowPlayers(false)}
         />
       )}
 
