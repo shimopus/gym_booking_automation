@@ -17,12 +17,21 @@ import { ActivePollsTab } from './components/ActivePollsTab';
 import { ConfirmModal } from './components/ConfirmModal';
 import { CreatePollTab } from './components/CreatePollTab';
 import { ImportLegacyModal } from './components/ImportLegacyModal';
+import { PaymentTrackerView } from './components/PaymentTrackerView';
 import { PollDetailModal } from './components/PollDetailModal';
 import { PublishPreviewSection } from './components/PublishPreviewSection';
 import { RosterPreparationView } from './components/RosterPreparationView';
 import { SettingsModal } from './components/SettingsModal';
 import { isAllowlistedUser } from './constants';
 import { projectPollVotes, type PollVoteProjection } from './domain/fcfsReplay';
+import {
+  addPaymentSummaryRow,
+  removePaymentSummaryRow,
+  resendPaymentSummary,
+  togglePaymentRowPaid,
+  updatePaymentSummaryHeader,
+  updatePaymentSummaryRow,
+} from './domain/paymentTracker';
 import {
   createManualPlayerRecord,
   extractTelegramVoterCandidates,
@@ -643,6 +652,25 @@ function V2Workspace({
                   onPublish={handlePublishPoll}
                 />
               )}
+            />
+          )}
+          renderFinalizedContent={(finalizedPoll, finalizedProjection) => (
+            <PaymentTrackerView
+              poll={finalizedPoll}
+              projection={finalizedProjection}
+              directoryPlayers={players}
+              hasBotToken={hasBotToken}
+              onTogglePaid={(rowId) => togglePaymentRowPaid(adapters, finalizedPoll.id, rowId)}
+              onUpdateHeader={(header) =>
+                updatePaymentSummaryHeader(adapters, finalizedPoll.id, header)
+              }
+              onUpdateRow={(rowId, patch) =>
+                updatePaymentSummaryRow(adapters, finalizedPoll.id, rowId, patch)
+              }
+              onAddPlayer={(input) => addPaymentSummaryRow(adapters, finalizedPoll.id, input)}
+              onRemoveRow={(rowId) => removePaymentSummaryRow(adapters, finalizedPoll.id, rowId)}
+              onResendSummary={() => resendPaymentSummary(adapters, finalizedPoll.id)}
+              onCreateManualPlayer={handleCreateManualPlayer}
             />
           )}
           headerActions={
