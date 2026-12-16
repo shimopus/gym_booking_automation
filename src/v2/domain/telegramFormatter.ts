@@ -1,5 +1,5 @@
-import { normalizeHandle } from '../constants';
 import type { PaymentSummaryRow, V2AppSettings } from '../types';
+import { normalizeHandle, stripLeadingAt } from './formatters';
 import type { PollRosterCalculation } from './rosterCalculator';
 
 export const MISSING_PRICE_WARNING_TEXT =
@@ -48,12 +48,6 @@ export function isRealTelegramUserId(
   );
 }
 
-function cleanHandlePreserveCase(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
-  const cleaned = raw.trim().replace(/^@+/, '').trim();
-  return cleaned.length > 0 ? cleaned : undefined;
-}
-
 /**
  * Formats a Player display mention for Telegram HTML messages:
  * - Has handle -> `EscapedName (@escapedHandle)`
@@ -62,7 +56,7 @@ function cleanHandlePreserveCase(raw: string | undefined): string | undefined {
  */
 export function formatPlayerMention(player: TelegramPlayerMentionInput): string {
   const escapedName = escapeTelegramHtml(player.name);
-  const handle = cleanHandlePreserveCase(player.username);
+  const handle = stripLeadingAt(player.username);
 
   if (handle) {
     return `${escapedName} (@${escapeTelegramHtml(handle)})`;
@@ -141,7 +135,7 @@ export function buildInitialPaymentSummaryState(
   );
 
   const rows: PaymentSummaryRow[] = sortedPayments.map((payment) => {
-    const cleanHandle = cleanHandlePreserveCase(payment.username);
+    const cleanHandle = stripLeadingAt(payment.username);
     const hasRealId = isRealTelegramUserId(payment.telegramUserId, payment.isManual);
     return {
       id: payment.playerId,

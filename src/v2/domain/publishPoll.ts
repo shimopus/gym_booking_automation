@@ -1,5 +1,5 @@
 import type { RuntimeAdapters } from '../adapters/types';
-import { mirrorPublishedPollToLegacy } from '../legacyBridge/publishMirror';
+import { mirrorPublishedPollToLegacy } from '../legacyBridge';
 import type {
   PaymentSummaryState,
   PublishedLineup,
@@ -62,6 +62,17 @@ export async function publishPoll(
   let sentLineupCount = 0;
   let skippedLineupCount = 0;
   let sentSummary = false;
+
+  if (workingPoll.archived) {
+    return {
+      ok: false,
+      error: 'Archived polls cannot be published. Return the poll to Active Polls first.',
+      poll: workingPoll,
+      sentLineupCount,
+      skippedLineupCount,
+      sentSummary,
+    };
+  }
 
   if (workingPoll.stage === 'finalized') {
     return {
@@ -175,7 +186,7 @@ export async function publishPoll(
 
     try {
       const updated = await adapters.store.updateV2PollTransaction(workingPoll.id, (current) => {
-        if (!current) return null;
+        if (!current || current.archived) return null;
         const existing = current.publishedLineups ?? [];
         if (existing.some((item) => item.optionIndex === session.optionIndex)) {
           return current;
@@ -215,7 +226,7 @@ export async function publishPoll(
     try {
       const finalizedAt = workingPoll.finalizedAt ?? now();
       const updated = await adapters.store.updateV2PollTransaction(workingPoll.id, (current) => {
-        if (!current) return null;
+        if (!current || current.archived) return null;
         return {
           ...current,
           stage: 'finalized',
@@ -288,7 +299,7 @@ export async function publishPoll(
 
     try {
       const finalized = await adapters.store.updateV2PollTransaction(workingPoll.id, (current) => {
-        if (!current) return null;
+        if (!current || current.archived) return null;
         return {
           ...current,
           stage: 'finalized',

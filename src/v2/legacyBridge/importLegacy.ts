@@ -1,6 +1,7 @@
 import type { StoreAuthAdapter } from '../adapters/types';
 import { FALLBACK_OPTION_TEXT } from '../constants';
 import { replayPollRawUpdates, telegramPlayerId } from '../domain/fcfsReplay';
+import { stripLeadingAt } from '../domain/formatters';
 import type {
   LegacyPoll,
   LegacyPollOption,
@@ -59,6 +60,20 @@ export function filterImportableLegacyPolls(
   );
 }
 
+export interface LegacyPollPreviewOption {
+  text: string;
+  courtPrice?: number;
+  isFallback: boolean;
+}
+
+/**
+ * Maps a legacy poll's options into clean v2 preview DTOs so legacy fields (`price2h`)
+ * never leak outside `src/v2/legacyBridge/`.
+ */
+export function getLegacyPollPreview(legacyPoll: LegacyPoll): LegacyPollPreviewOption[] {
+  return legacyPoll.options.map(normalizeLegacyOption);
+}
+
 function normalizeLegacyOption(option: LegacyPollOption): PollOption {
   const isFallback = isLegacyFallbackOption(option.text);
   if (isFallback) {
@@ -78,12 +93,6 @@ function normalizeLegacyOption(option: LegacyPollOption): PollOption {
     ...(courtPrice !== undefined ? { courtPrice } : {}),
     isFallback: false,
   };
-}
-
-function normalizeLegacyUsername(raw: string | null | undefined): string | undefined {
-  if (typeof raw !== 'string') return undefined;
-  const cleaned = raw.trim().replace(/^@+/, '').trim();
-  return cleaned.length > 0 ? cleaned : undefined;
 }
 
 function createDeterministicManualPlayerId(
@@ -157,7 +166,7 @@ function normalizeStoppedRoster(
       optionVotedAt[optionIndex] = votedAt;
     }
 
-    const username = normalizeLegacyUsername(answer.username);
+    const username = stripLeadingAt(answer.username);
     const trimmedName = typeof answer.name === 'string' ? answer.name.trim() : '';
     const name = trimmedName || username || 'Unknown Player';
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -8,6 +8,7 @@ import {
   Plus,
   UserPlus,
 } from 'lucide-react';
+import { formatCurrency } from '../domain/formatters';
 import {
   addPlayerToSessionRoster,
   calculatePollRoster,
@@ -21,6 +22,7 @@ import {
   type PollRosterCalculation,
 } from '../domain/rosterCalculator';
 import type { Player, V2Poll } from '../types';
+import { FallbackOptionSection } from './FallbackOptionCard';
 import { PlayerPicker, type PlayerPickerOption } from './PlayerPicker';
 
 export interface RosterPreparationViewProps {
@@ -33,10 +35,6 @@ export interface RosterPreparationViewProps {
     poll: V2Poll;
     calculation: PollRosterCalculation;
   }) => ReactNode;
-}
-
-function formatCurrency(amount: number): string {
-  return `$${amount.toFixed(2)}`;
 }
 
 interface SessionCourtPriceInputProps {
@@ -57,19 +55,14 @@ function SessionCourtPriceInput({
   const [draft, setDraft] = useState<string>(
     courtPrice !== undefined ? String(courtPrice) : '',
   );
+  const isFocusedRef = useRef(false);
 
   useEffect(() => {
-    const parsedDraft = draft.trim() === '' ? undefined : Number(draft);
-    const matchesProp =
-      (courtPrice === undefined && parsedDraft === undefined) ||
-      (courtPrice !== undefined &&
-        parsedDraft !== undefined &&
-        Number.isFinite(parsedDraft) &&
-        parsedDraft === courtPrice);
-    if (!matchesProp) {
-      setDraft(courtPrice !== undefined ? String(courtPrice) : '');
+    if (isFocusedRef.current) {
+      return;
     }
-  }, [courtPrice, draft]);
+    setDraft(courtPrice !== undefined ? String(courtPrice) : '');
+  }, [courtPrice]);
 
   const handleChange = (rawValue: string) => {
     setDraft(rawValue);
@@ -81,6 +74,19 @@ function SessionCourtPriceInput({
     const parsed = Number(trimmed);
     if (Number.isFinite(parsed) && parsed >= 0) {
       onChangePrice(parsed);
+    }
+  };
+
+  const handleBlur = () => {
+    isFocusedRef.current = false;
+    const trimmed = draft.trim();
+    if (trimmed === '') {
+      setDraft('');
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setDraft(courtPrice !== undefined ? String(courtPrice) : '');
     }
   };
 
@@ -102,7 +108,11 @@ function SessionCourtPriceInput({
           disabled={disabled}
           aria-label={`Court Price for ${sessionText}`}
           placeholder="0"
+          onFocus={() => {
+            isFocusedRef.current = true;
+          }}
           onChange={(event) => handleChange(event.target.value)}
+          onBlur={handleBlur}
           className="w-24 pl-6 pr-2 py-1 text-xs font-semibold text-neutral-900 bg-white border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 disabled:bg-neutral-100 disabled:text-neutral-400"
         />
       </div>
@@ -151,7 +161,7 @@ function SessionRosterCard({
     [session.players],
   );
 
-  // Compute sequential 1-based lineup numbers for selected players only.
+  // Compute sequential 1-based roster numbers for selected players only.
   let selectedSequence = 0;
 
   return (
@@ -256,7 +266,7 @@ function SessionRosterCard({
       ) : (
         <div className="flex flex-wrap gap-2">
           {session.players.map((player, index) => {
-            const lineupNumber = player.selected ? ++selectedSequence : null;
+            const rosterNumber = player.selected ? ++selectedSequence : null;
             return (
               <div
                 key={player.playerId}
@@ -288,7 +298,7 @@ function SessionRosterCard({
                         : 'bg-neutral-200 text-neutral-500'
                     }`}
                   >
-                    {lineupNumber !== null ? `${lineupNumber}.` : '–'}
+                    {rosterNumber !== null ? `${rosterNumber}.` : '–'}
                   </span>
                   <span
                     className={`font-semibold ${
@@ -512,53 +522,14 @@ export function RosterPreparationView({
 
       {renderPublishSection?.({ poll, calculation })}
 
-      {calculation.fallbackOptions.length > 0 && (
-        <div data-testid="fallback-option-context" className="space-y-3">
-          <div className="flex items-center gap-2">
-            <span className="w-1.5 h-4 bg-neutral-300 rounded-full" />
-            <h3 className="text-xs font-bold text-neutral-700 uppercase tracking-wider">
-              Fallback Option (Informational Only)
-            </h3>
-          </div>
-
-          <p className="text-xs text-neutral-500">
-            Shown for context only — never selectable as an included Session, not priced, and
-            excluded from Rosters, Lineups, and cost splits.
-          </p>
-
-          <div className="space-y-2.5">
-            {calculation.fallbackOptions.map((option) => (
-              <div
-                key={option.optionIndex}
-                className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3.5 space-y-2.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-neutral-600">{option.text}</span>
-                  <span className="text-[11px] font-semibold text-neutral-500 bg-white border border-neutral-200 px-2 py-0.5 rounded-md">
-                    {option.players.length}{' '}
-                    {option.players.length === 1 ? 'voter' : 'voters'}
-                  </span>
-                </div>
-                {option.players.length === 0 ? (
-                  <p className="text-xs text-neutral-400 italic">No voters.</p>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    {option.players.map((voter) => (
-                      <span
-                        key={voter.playerId}
-                        className="text-xs border px-2 py-0.5 rounded-lg inline-flex items-center gap-1 bg-white border-neutral-200 text-neutral-600"
-                      >
-                        <span className="font-medium">{voter.name}</span>
-                        {voter.username && <span className="opacity-70">@{voter.username}</span>}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      <FallbackOptionSection
+        fallbackOptions={calculation.fallbackOptions.map((option) => ({
+          optionIndex: option.optionIndex,
+          text: option.text,
+          voters: option.players,
+        }))}
+        description="Shown for context only — never selectable as an included Session, not priced, and excluded from Rosters, Lineups, and cost splits."
+      />
     </div>
   );
 }

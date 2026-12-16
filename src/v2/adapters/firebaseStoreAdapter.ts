@@ -138,6 +138,11 @@ export function createFirebaseStoreAdapter(): StoreAuthAdapter {
       });
     },
 
+    async getV2Poll(pollId: string): Promise<V2Poll | null> {
+      const snapshot = await getDoc(doc(db, 'v2Polls', pollId));
+      return snapshot.exists() ? (snapshot.data() as V2Poll) : null;
+    },
+
     async saveV2Poll(poll: V2Poll): Promise<void> {
       await setDoc(doc(db, 'v2Polls', poll.id), stripUndefined(poll));
     },
@@ -250,6 +255,10 @@ export function createFirebaseStoreAdapter(): StoreAuthAdapter {
 
     async saveLegacyPoll(poll: LegacyPoll): Promise<void> {
       await setDoc(doc(db, 'polls', poll.id), stripUndefined(poll));
+    },
+
+    async deleteLegacyPoll(pollId: string): Promise<void> {
+      await deleteDoc(doc(db, 'polls', pollId));
     },
   };
 }

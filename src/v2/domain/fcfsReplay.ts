@@ -4,6 +4,7 @@ import type {
   TelegramUpdate,
   V2Poll,
 } from '../types';
+import { buildTelegramDisplayName, stripLeadingAt } from './formatters';
 
 export interface ProjectedOptionVoter {
   playerId: string;
@@ -72,25 +73,42 @@ export function calculateSessionShare(
   return roundUpToHalfDollar(courtPrice / selectedCount);
 }
 
-function cleanDisplayUsername(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
-  const cleaned = raw.trim().replace(/^@+/, '').trim();
-  return cleaned.length > 0 ? cleaned : undefined;
-}
+/**
+ * Orders eligible Players for a Poll Option by explicit `sessionPlayerOrder` first,
+ * falling back to continuous FCFS `optionVotedAt[optionIndex]` then `playerId`.
+ */
+export function orderRosterEntriesForOption(
+  rosterPlayers: Readonly<Record<string, RosterPlayerEntry>>,
+  explicitOrder: readonly string[] | undefined,
+  optionIndex: number,
+): RosterPlayerEntry[] {
+  const eligible = Object.values(rosterPlayers).filter((entry) =>
+    entry.optionIds.includes(optionIndex),
+  );
 
-function buildDisplayName(
-  firstName: string | undefined,
-  lastName: string | undefined,
-  username: string | undefined,
-  telegramUserId: number,
-): string {
-  const joined = [firstName, lastName]
-    .map((part) => part?.trim())
-    .filter((part): part is string => Boolean(part && part.length > 0))
-    .join(' ');
-  if (joined) return joined;
-  if (username) return username;
-  return String(telegramUserId);
+  if (explicitOrder && explicitOrder.length > 0) {
+    const rankMap = new Map<string, number>();
+    explicitOrder.forEach((playerId, index) => rankMap.set(playerId, index));
+
+    return [...eligible].sort((a, b) => {
+      const rankA = rankMap.get(a.playerId);
+      const rankB = rankMap.get(b.playerId);
+      if (rankA !== undefined && rankB !== undefined) return rankA - rankB;
+      if (rankA !== undefined) return -1;
+      if (rankB !== undefined) return 1;
+      const votedA = a.optionVotedAt[optionIndex] ?? Number.MAX_SAFE_INTEGER;
+      const votedB = b.optionVotedAt[optionIndex] ?? Number.MAX_SAFE_INTEGER;
+      if (votedA !== votedB) return votedA - votedB;
+      return a.playerId.localeCompare(b.playerId);
+    });
+  }
+
+  return [...eligible].sort((a, b) => {
+    const votedA = a.optionVotedAt[optionIndex] ?? Number.MAX_SAFE_INTEGER;
+    const votedB = b.optionVotedAt[optionIndex] ?? Number.MAX_SAFE_INTEGER;
+    if (votedA !== votedB) return votedA - votedB;
+    return a.playerId.localeCompare(b.playerId);
+  });
 }
 
 function buildProjectionFromRoster(
@@ -105,35 +123,11 @@ function buildProjectionFromRoster(
 
   for (let optionIndex = 0; optionIndex < pollOptions.length; optionIndex += 1) {
     const option = pollOptions[optionIndex];
-    const eligibleEntries = Object.values(rosterPlayers).filter((entry) =>
-      entry.optionIds.includes(optionIndex),
+    const orderedEntries = orderRosterEntriesForOption(
+      rosterPlayers,
+      explicitSessionOrder?.[optionIndex],
+      optionIndex,
     );
-
-    const explicitOrder = explicitSessionOrder?.[optionIndex];
-    let orderedEntries: RosterPlayerEntry[];
-
-    if (explicitOrder && explicitOrder.length > 0) {
-      const orderRank = new Map<string, number>();
-      explicitOrder.forEach((playerId, idx) => orderRank.set(playerId, idx));
-      orderedEntries = [...eligibleEntries].sort((a, b) => {
-        const rankA = orderRank.get(a.playerId);
-        const rankB = orderRank.get(b.playerId);
-        if (rankA !== undefined && rankB !== undefined) return rankA - rankB;
-        if (rankA !== undefined) return -1;
-        if (rankB !== undefined) return 1;
-        const votedA = a.optionVotedAt[optionIndex] ?? Number.MAX_SAFE_INTEGER;
-        const votedB = b.optionVotedAt[optionIndex] ?? Number.MAX_SAFE_INTEGER;
-        if (votedA !== votedB) return votedA - votedB;
-        return a.playerId.localeCompare(b.playerId);
-      });
-    } else {
-      orderedEntries = [...eligibleEntries].sort((a, b) => {
-        const votedA = a.optionVotedAt[optionIndex] ?? Number.MAX_SAFE_INTEGER;
-        const votedB = b.optionVotedAt[optionIndex] ?? Number.MAX_SAFE_INTEGER;
-        if (votedA !== votedB) return votedA - votedB;
-        return a.playerId.localeCompare(b.playerId);
-      });
-    }
 
     sessionPlayerOrder[optionIndex] = orderedEntries.map((entry) => entry.playerId);
 
@@ -272,8 +266,8 @@ export function replayPollRawUpdates(
         priorTimestamp !== undefined ? priorTimestamp : update.update_id;
     }
 
-    const username = cleanDisplayUsername(answer.user.username);
-    const name = buildDisplayName(
+    const username = stripLeadingAt(answer.user.username);
+    const name = buildTelegramDisplayName(
       answer.user.first_name,
       answer.user.last_name,
       username,

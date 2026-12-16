@@ -215,6 +215,36 @@ describe('createInMemoryAdapters — StoreAuthAdapter semantics', () => {
       { id: 'r2', name: 'Bob', amount: 20, paid: true },
     ]);
   });
+
+  it('supports getV2Poll and deleteLegacyPoll (tolerating non-existent docs)', async () => {
+    const { store } = createInMemoryAdapters();
+    expect(await store.getV2Poll('missing-poll')).toBeNull();
+
+    await store.saveV2Poll(samplePoll);
+    expect(await store.getV2Poll(samplePoll.id)).toEqual(samplePoll);
+
+    await store.saveLegacyPoll({
+      id: 'legacy-del',
+      messageId: 77,
+      question: 'Legacy to delete',
+      options: [{ text: 'VB1', price2h: 220 }],
+      createdAt: 1000,
+      isStopped: true,
+    });
+
+    let latestLegacy: LegacyPoll[] = [];
+    const unsub = store.subscribeLegacyPolls((list) => {
+      latestLegacy = list;
+    });
+    expect(latestLegacy).toHaveLength(1);
+
+    await store.deleteLegacyPoll('legacy-del');
+    expect(latestLegacy).toHaveLength(0);
+
+    // Deleting a non-existent legacy poll resolves cleanly without error
+    await expect(store.deleteLegacyPoll('non-existent-id')).resolves.toBeUndefined();
+    unsub();
+  });
 });
 
 describe('createInMemoryAdapters — TelegramAdapter & error classification', () => {

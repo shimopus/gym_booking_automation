@@ -273,4 +273,25 @@ describe('publishPoll (idempotent sequential publishing & Legacy mirror)', () =>
     expect(retryAttempt.poll.stage).toBe('finalized');
     expect(adapters.controls.getSentMessages()).toHaveLength(3);
   });
+
+  it('rejects publishing when the poll is archived without sending any Telegram messages', async () => {
+    const archivedPoll = createStoppedPoll({
+      archived: true,
+      archivedAt: 2_500,
+    });
+    const adapters = createInMemoryAdapters({
+      telegramSettings: { tgBotToken: 'bot-token', lastUpdateId: 0 },
+      v2Polls: [archivedPoll],
+    });
+
+    const result = await publishPoll(adapters, archivedPoll, {
+      settings: DEFAULT_V2_SETTINGS,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toMatch(/archived/i);
+    }
+    expect(adapters.controls.getSentMessages()).toHaveLength(0);
+  });
 });

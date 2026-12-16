@@ -3,6 +3,7 @@ import { FALLBACK_OPTION_TEXT } from '../constants';
 import type { LegacyPoll, V2Poll } from '../types';
 import {
   filterImportableLegacyPolls,
+  getLegacyPollPreview,
   isLegacySyntheticManualId,
   normalizeLegacyPollForV2,
 } from './importLegacy';
@@ -329,5 +330,30 @@ describe('normalizeLegacyPollForV2', () => {
     };
 
     expect(() => normalizeLegacyPollForV2(legacyLive, '   ')).toThrow(/chat/i);
+  });
+});
+
+describe('getLegacyPollPreview', () => {
+  it('maps legacy poll options to clean v2 preview DTOs using courtPrice and isFallback', () => {
+    const legacyPoll: LegacyPoll = {
+      id: 'poll-preview',
+      messageId: 1,
+      question: 'Preview Poll',
+      options: [
+        { text: 'Tue 12/15 | 8PM - 10PM | VB1', price2h: 220 },
+        { text: FALLBACK_OPTION_TEXT, price2h: 220 },
+        { text: 'Thu 12/17 | 8PM - 10PM | VB2' },
+      ],
+      createdAt: 1000,
+      isStopped: false,
+    };
+
+    const preview = getLegacyPollPreview(legacyPoll);
+    expect(preview).toEqual([
+      { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 220, isFallback: false },
+      { text: FALLBACK_OPTION_TEXT, isFallback: true },
+      { text: 'Thu 12/17 | 8PM - 10PM | VB2', isFallback: false },
+    ]);
+    expect('courtPrice' in preview[1]).toBe(false);
   });
 });

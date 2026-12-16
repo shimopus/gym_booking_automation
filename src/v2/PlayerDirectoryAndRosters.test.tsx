@@ -447,4 +447,97 @@ describe('V2App — Central Player Directory & Unified Post-Stop Roster Preparat
       expect(within(costSummary).getByText(/Total to collect: \$0\.00/)).toBeInTheDocument();
     });
   });
+
+  it('does not clobber multi-digit Court Price typing while async store saves are still pending', async () => {
+    const user = userEvent.setup();
+    const stoppedPoll: V2Poll = {
+      id: 'poll-async-price',
+      messageId: 401,
+      chatId: '-5037930746',
+      question: 'Async Latency Price Game',
+      options: [{ text: 'Sat 12/19 | 8PM - 10PM | VB1', courtPrice: 100, isFallback: false }],
+      createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
+      stage: 'stopped',
+      stoppedAt: Date.UTC(2026, 11, 10, 15, 0, 0),
+      archived: false,
+      rosterPlayers: {
+        tg_1: {
+          playerId: 'tg_1',
+          telegramUserId: 1,
+          name: 'Alice',
+          optionIds: [0],
+          optionVotedAt: { 0: 1 },
+        },
+        tg_2: {
+          playerId: 'tg_2',
+          telegramUserId: 2,
+          name: 'Bob',
+          optionIds: [0],
+          optionVotedAt: { 0: 2 },
+        },
+        tg_3: {
+          playerId: 'tg_3',
+          telegramUserId: 3,
+          name: 'Charlie',
+          optionIds: [0],
+          optionVotedAt: { 0: 3 },
+        },
+      },
+      sessionPlayerOrder: { 0: ['tg_1', 'tg_2', 'tg_3'] },
+    };
+
+    const adapters = createInMemoryAdapters({
+      user: ORGANIZER,
+      telegramSettings: { tgBotToken: 'test-token', lastUpdateId: 0 },
+      v2Polls: [stoppedPoll],
+    });
+
+    // Delay every poll transaction behind a manual gate to simulate slow Firestore round-trips
+    const pendingFlushes: Array<() => void> = [];
+    const originalTx = adapters.store.updateV2PollTransaction.bind(adapters.store);
+    adapters.store.updateV2PollTransaction = (pollId, updater) =>
+      new Promise((resolve, reject) => {
+        pendingFlushes.push(() => {
+          originalTx(pollId, updater).then(resolve, reject);
+        });
+      });
+
+    render(<V2App adapters={adapters} />);
+
+    await user.click(screen.getByTestId('poll-card-poll-async-price'));
+    const dialog = screen.getByRole('dialog');
+    const session0 = within(dialog).getByTestId('stopped-session-0');
+    const priceInput = within(session0).getByLabelText(/court price/i);
+
+    // Clear and type 1, 2, 5 while none of the async store commits have completed yet
+    await user.clear(priceInput);
+    expect(priceInput).toHaveValue(null);
+
+    await user.type(priceInput, '1');
+    expect(priceInput).toHaveValue(1);
+
+    await user.type(priceInput, '2');
+    expect(priceInput).toHaveValue(12);
+
+    await user.type(priceInput, '5');
+    expect(priceInput).toHaveValue(125);
+
+    // Blur before pending Firestore writes finish -> still displays 125
+    await user.tab();
+    expect(priceInput).toHaveValue(125);
+
+    // Flush delayed Firestore commits in order -> final persisted value is 125 ($125/3 -> $42.00, total $126.00)
+    expect(pendingFlushes.length).toBeGreaterThanOrEqual(4);
+    while (pendingFlushes.length > 0) {
+      const flush = pendingFlushes.shift()!;
+      flush();
+    }
+
+    const costSummary = within(dialog).getByTestId('roster-cost-summary');
+    await waitFor(() => {
+      expect(priceInput).toHaveValue(125);
+      expect(within(session0).getByText('$42.00 / player')).toBeInTheDocument();
+      expect(within(costSummary).getByText(/Total to collect: \$126\.00/)).toBeInTheDocument();
+    });
+  });
 });

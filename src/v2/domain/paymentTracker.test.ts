@@ -357,4 +357,77 @@ describe('paymentTracker domain workflows', () => {
     expect(updatedMessages[1].editCount).toBe(1);
     expect(updatedMessages[1].text).toContain('<a href="tg://user?id=202">Bob &amp; Co</a>: <b>$30.00</b> ✅');
   });
+
+  it('rejects all Payment Tracker mutations and re-send when the poll is archived', async () => {
+    const { adapters, poll } = await seedFinalizedPollWithSentMessage({
+      archived: true,
+      archivedAt: 4_000,
+    });
+
+    const results = [
+      await togglePaymentRowPaid(adapters, poll.id, 'tg_101'),
+      await updatePaymentSummaryHeader(adapters, poll.id, { title: 'Edited Title' }),
+      await updatePaymentSummaryRow(adapters, poll.id, 'tg_101', { amount: 99 }),
+      await addPaymentSummaryRow(adapters, poll.id, { name: 'New Guest', amount: 10 }),
+      await removePaymentSummaryRow(adapters, poll.id, 'tg_101'),
+      await resendPaymentSummary(adapters, poll.id),
+    ];
+
+    for (const result of results) {
+      expect(result.ok).toBe(false);
+      expect(result.status).toBe('store_error');
+      expect(result.error).toMatch(/archived/i);
+    }
+
+    const messages = adapters.controls.getSentMessages();
+    expect(messages).toHaveLength(1);
+    expect(messages[0].editCount).toBe(0);
+  });
+
+  it('reconciles Telegram when an earlier slower editMessageText resolves after a newer concurrent edit', async () => {
+    const { adapters, poll } = await seedFinalizedPollWithSentMessage();
+
+    let callIndex = 0;
+    let releaseFirstEdit: (() => void) | null = null;
+    let markSecondEditFinished: (() => void) | null = null;
+    const secondEditFinished = new Promise<void>((resolve) => {
+      markSecondEditFinished = resolve;
+    });
+
+    const originalEdit = adapters.telegram.editMessageText.bind(adapters.telegram);
+    adapters.telegram.editMessageText = async (params) => {
+      callIndex += 1;
+      if (callIndex === 1) {
+        // Delay the 1st (stale) Telegram edit until AFTER the 2nd (newer) edit has completed
+        await new Promise<void>((resolve) => {
+          releaseFirstEdit = resolve;
+        });
+        return originalEdit(params);
+      }
+      const res = await originalEdit(params);
+      if (callIndex === 2) {
+        markSecondEditFinished?.();
+      }
+      return res;
+    };
+
+    const firstToggle = togglePaymentRowPaid(adapters, poll.id, 'tg_101', { now: () => 4_100 });
+    const secondToggle = togglePaymentRowPaid(adapters, poll.id, 'tg_202', { now: () => 4_200 });
+
+    // Wait until the 2nd edit (containing both Alice & Bob paid) has been applied to Telegram
+    await secondEditFinished;
+    // Now let the slower 1st edit land on Telegram out of order (overwriting with Alice-only)
+    releaseFirstEdit!();
+
+    const [firstResult, secondResult] = await Promise.all([firstToggle, secondToggle]);
+
+    expect(firstResult.ok).toBe(true);
+    expect(secondResult.ok).toBe(true);
+
+    // Final Telegram message MUST converge to the latest committed state (BOTH Alice and Bob paid)
+    const [message] = adapters.controls.getSentMessages();
+    expect(message.text).toContain('Alice &lt;Ace&gt; (@alice): <b>$25.00</b> ✅');
+    expect(message.text).toContain('<a href="tg://user?id=202">Bob &amp; Co</a>: <b>$30.00</b> ✅');
+    expect(message.text).toContain('Charlie: <b>$25.00</b> ✅');
+  });
 });

@@ -1,7 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   AlertCircle,
+  Archive,
   CalendarDays,
+  Check,
   Info,
   Loader2,
   OctagonX,
@@ -9,9 +11,16 @@ import {
   X,
 } from 'lucide-react';
 import type { PollVoteProjection, ProjectedOption } from '../domain/fcfsReplay';
+import { formatCurrency } from '../domain/formatters';
+import {
+  computePaymentSummaryTotal,
+  MISSING_PRICE_WARNING_TEXT,
+} from '../domain/telegramFormatter';
 import type { StopAndSnapshotPollResult } from '../domain/voteSync';
-import type { V2Poll } from '../types';
+import { useEscapeKey } from '../hooks/useEscapeKey';
+import type { PaymentSummaryState, V2Poll } from '../types';
 import { PollStageBadge } from './ActivePollsTab';
+import { FallbackOptionSection } from './FallbackOptionCard';
 
 export interface PollDetailModalProps {
   poll: V2Poll;
@@ -24,10 +33,6 @@ export interface PollDetailModalProps {
   headerActions?: ReactNode;
   renderStoppedContent?: (poll: V2Poll, projection: PollVoteProjection) => ReactNode;
   renderFinalizedContent?: (poll: V2Poll, projection: PollVoteProjection) => ReactNode;
-}
-
-function formatCurrency(amount: number): string {
-  return `$${amount.toFixed(2)}`;
 }
 
 function SessionVotesCard({
@@ -84,56 +89,6 @@ function SessionVotesCard({
           ))}
         </div>
       )}
-    </div>
-  );
-}
-
-function FallbackContextSection({ fallbackOptions }: { fallbackOptions: ProjectedOption[] }) {
-  if (fallbackOptions.length === 0) return null;
-
-  return (
-    <div data-testid="fallback-option-context" className="space-y-3">
-      <div className="flex items-center gap-2">
-        <span className="w-1.5 h-4 bg-neutral-300 rounded-full" />
-        <h3 className="text-xs font-bold text-neutral-700 uppercase tracking-wider">
-          Fallback Option (Informational Only)
-        </h3>
-      </div>
-
-      <p className="text-xs text-neutral-500">
-        Shown for context only — not priced and excluded from Rosters, Lineups, and cost splits.
-      </p>
-
-      <div className="space-y-2.5">
-        {fallbackOptions.map((option) => (
-          <div
-            key={option.optionIndex}
-            className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3.5 space-y-2.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-neutral-600">{option.text}</span>
-              <span className="text-[11px] font-semibold text-neutral-500 bg-white border border-neutral-200 px-2 py-0.5 rounded-md">
-                {option.voterCount} {option.voterCount === 1 ? 'voter' : 'voters'}
-              </span>
-            </div>
-            {option.voters.length === 0 ? (
-              <p className="text-xs text-neutral-400 italic">No voters.</p>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {option.voters.map((voter) => (
-                  <span
-                    key={voter.playerId}
-                    className="text-xs border px-2 py-0.5 rounded-lg inline-flex items-center gap-1 bg-white border-neutral-200 text-neutral-600"
-                  >
-                    <span className="font-medium">{voter.name}</span>
-                    {voter.username && <span className="opacity-70">@{voter.username}</span>}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
     </div>
   );
 }
@@ -198,6 +153,100 @@ function LiveCostEstimatesSection({ projection }: { projection: PollVoteProjecti
   );
 }
 
+function ArchivedPaymentSummarySnapshot({
+  summary,
+}: {
+  summary: PaymentSummaryState;
+}) {
+  const totalToCollect = computePaymentSummaryTotal(summary.rows);
+  const paidCount = summary.rows.filter((row) => row.paid).length;
+
+  return (
+    <div data-testid="archived-payment-summary" className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="w-1.5 h-4 bg-indigo-500 rounded-full" />
+          <h3 className="text-xs font-bold text-neutral-900 uppercase tracking-wider">
+            Payment Summary (Read-Only)
+          </h3>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+            {paidCount} / {summary.rows.length} paid
+          </span>
+          <span className="text-xs font-bold text-indigo-700 bg-indigo-50 px-3 py-1 rounded-lg border border-indigo-100">
+            Total to collect: {formatCurrency(totalToCollect)}
+          </span>
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-neutral-200 bg-neutral-50/50 p-4 space-y-3">
+        {(summary.title.trim() || summary.instructions.trim()) && (
+          <div className="space-y-0.5">
+            {summary.title.trim() && (
+              <p className="text-sm font-bold text-neutral-900">{summary.title.trim()}</p>
+            )}
+            {summary.instructions.trim() && (
+              <p className="text-xs text-neutral-600 whitespace-pre-wrap">
+                {summary.instructions.trim()}
+              </p>
+            )}
+          </div>
+        )}
+
+        {summary.hasMissingPriceWarning && (
+          <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
+            {MISSING_PRICE_WARNING_TEXT}
+          </div>
+        )}
+
+        {summary.rows.length === 0 ? (
+          <p className="text-xs text-neutral-400 italic">No payment rows recorded.</p>
+        ) : (
+          <div className="space-y-2">
+            {summary.rows.map((row) => (
+              <div
+                key={row.id}
+                className={`flex items-center justify-between gap-3 bg-white px-3.5 py-2.5 rounded-xl border ${
+                  row.paid ? 'border-emerald-200/80' : 'border-neutral-200'
+                }`}
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-neutral-900 truncate">
+                    {row.name}
+                    {row.username && (
+                      <span className="text-neutral-400 font-normal ml-1">@{row.username}</span>
+                    )}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-bold text-neutral-900">
+                    {formatCurrency(row.amount)}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-md border ${
+                      row.paid
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-neutral-100 text-neutral-500 border-neutral-200'
+                    }`}
+                  >
+                    {row.paid ? (
+                      <Check className="w-3 h-3 text-emerald-600" />
+                    ) : (
+                      <X className="w-3 h-3 text-neutral-400" />
+                    )}
+                    {row.paid ? 'Paid' : 'Unpaid'}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function PollDetailModal({
   poll,
   projection,
@@ -213,15 +262,7 @@ export function PollDetailModal({
   const [isStopping, setIsStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && !isStopping) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isStopping, onClose]);
+  useEscapeKey(onClose, !isStopping);
 
   const handleStopClick = async () => {
     setStopError(null);
@@ -270,7 +311,7 @@ export function PollDetailModal({
           <div className="flex items-center gap-2 shrink-0">
             {headerActions}
 
-            {poll.stage === 'live' && (
+            {!poll.archived && poll.stage === 'live' && (
               <>
                 <button
                   type="button"
@@ -331,21 +372,31 @@ export function PollDetailModal({
             </div>
           )}
 
-          {poll.stage === 'live' && (
+          {poll.archived ? (
             <>
-              <div className="rounded-2xl bg-indigo-50/70 border border-indigo-100 px-4 py-3 flex items-start gap-2.5 text-xs text-indigo-900">
-                <Info className="w-4 h-4 shrink-0 mt-0.5 text-indigo-600" />
+              <div
+                data-testid="archived-readonly-banner"
+                className="rounded-2xl bg-neutral-100 border border-neutral-200 px-4 py-3 flex items-start gap-2.5 text-xs text-neutral-700"
+              >
+                <Archive className="w-4 h-4 shrink-0 mt-0.5 text-neutral-500" />
                 <p>
-                  This poll is currently <strong>Live</strong> and votes are read-only.{' '}
-                  <strong>Stop the poll before editing Rosters</strong> or publishing Lineups.
+                  This poll is <strong>Archived</strong> and read-only.{' '}
+                  <strong>Return it to Active Polls</strong> to edit Rosters, update payments, or
+                  publish.
                 </p>
               </div>
 
+              {poll.stage === 'finalized' && poll.paymentSummary && (
+                <ArchivedPaymentSummarySnapshot summary={poll.paymentSummary} />
+              )}
+
               <div className="space-y-3">
                 <div className="flex items-center gap-2">
-                  <span className="w-1.5 h-4 bg-emerald-500 rounded-full" />
+                  <span className="w-1.5 h-4 bg-neutral-400 rounded-full" />
                   <h3 className="text-xs font-bold text-neutral-900 uppercase tracking-wider">
-                    Sessions &amp; FCFS Voters
+                    {poll.stage === 'finalized'
+                      ? 'Original Poll Breakdown'
+                      : 'Frozen Session Votes'}
                   </h3>
                 </div>
 
@@ -354,83 +405,86 @@ export function PollDetailModal({
                     <SessionVotesCard
                       key={option.optionIndex}
                       option={option}
-                      testIdPrefix="live-session"
+                      testIdPrefix="archived-session"
                     />
                   ))}
                 </div>
               </div>
 
-              <LiveCostEstimatesSection projection={projection} />
-              <FallbackContextSection fallbackOptions={fallbackOptions} />
-            </>
-          )}
+              {poll.stage !== 'finalized' && <LiveCostEstimatesSection projection={projection} />}
 
-          {poll.stage === 'stopped' &&
-            (renderStoppedContent ? (
-              renderStoppedContent(poll, projection)
-            ) : (
-              <>
-                <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-900">
-                  Voting is closed in Telegram and final votes are frozen in continuous FCFS order.
-                  Roster preparation is unlocked.
-                </div>
-
-                <div className="space-y-3">
+              {poll.publishedLineups && poll.publishedLineups.length > 0 && (
+                <div className="space-y-2">
                   <div className="flex items-center gap-2">
                     <span className="w-1.5 h-4 bg-emerald-500 rounded-full" />
-                    <h3 className="text-xs font-bold text-neutral-900 uppercase tracking-wider">
-                      Frozen Session Votes
+                    <h3 className="text-xs font-bold text-neutral-700 uppercase tracking-wider">
+                      Published Lineups ({poll.publishedLineups.length})
                     </h3>
                   </div>
-
-                  <div className="space-y-3">
-                    {sessionOptions.map((option) => (
-                      <SessionVotesCard
-                        key={option.optionIndex}
-                        option={option}
-                        testIdPrefix="stopped-session"
-                      />
+                  <div className="flex flex-wrap gap-2">
+                    {poll.publishedLineups.map((lineup) => (
+                      <span
+                        key={lineup.optionIndex}
+                        className="inline-flex items-center gap-1.5 text-xs bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-1 rounded-lg"
+                      >
+                        <Check className="w-3 h-3 text-emerald-600" />
+                        {poll.options[lineup.optionIndex]?.text ??
+                          `Session #${lineup.optionIndex + 1}`}
+                      </span>
                     ))}
                   </div>
                 </div>
+              )}
 
-                <LiveCostEstimatesSection projection={projection} />
-                <FallbackContextSection fallbackOptions={fallbackOptions} />
-              </>
-            ))}
-
-          {poll.stage === 'finalized' &&
-            (renderFinalizedContent ? (
-              renderFinalizedContent(poll, projection)
-            ) : (
-              <>
-                <div className="rounded-2xl bg-indigo-50 border border-indigo-200 px-4 py-3 text-xs text-indigo-900">
-                  This poll is <strong>Finalized</strong>. Lineups and Payment Summary have been
-                  published.
-                </div>
-
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2">
-                    <span className="w-1.5 h-4 bg-neutral-300 rounded-full" />
-                    <h3 className="text-xs font-bold text-neutral-900 uppercase tracking-wider">
-                      Original Poll Breakdown
-                    </h3>
+              <FallbackOptionSection
+                fallbackOptions={fallbackOptions}
+                description="Shown for context only — not priced and excluded from Rosters, Lineups, and cost splits."
+              />
+            </>
+          ) : (
+            <>
+              {poll.stage === 'live' && (
+                <>
+                  <div className="rounded-2xl bg-indigo-50/70 border border-indigo-100 px-4 py-3 flex items-start gap-2.5 text-xs text-indigo-900">
+                    <Info className="w-4 h-4 shrink-0 mt-0.5 text-indigo-600" />
+                    <p>
+                      This poll is currently <strong>Live</strong> and votes are read-only.{' '}
+                      <strong>Stop the poll before editing Rosters</strong> or publishing Lineups.
+                    </p>
                   </div>
 
                   <div className="space-y-3">
-                    {sessionOptions.map((option) => (
-                      <SessionVotesCard
-                        key={option.optionIndex}
-                        option={option}
-                        testIdPrefix="finalized-session"
-                      />
-                    ))}
-                  </div>
-                </div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-1.5 h-4 bg-emerald-500 rounded-full" />
+                      <h3 className="text-xs font-bold text-neutral-900 uppercase tracking-wider">
+                        Sessions &amp; FCFS Voters
+                      </h3>
+                    </div>
 
-                <FallbackContextSection fallbackOptions={fallbackOptions} />
-              </>
-            ))}
+                    <div className="space-y-3">
+                      {sessionOptions.map((option) => (
+                        <SessionVotesCard
+                          key={option.optionIndex}
+                          option={option}
+                          testIdPrefix="live-session"
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <LiveCostEstimatesSection projection={projection} />
+                  <FallbackOptionSection
+                fallbackOptions={fallbackOptions}
+                description="Shown for context only — not priced and excluded from Rosters, Lineups, and cost splits."
+              />
+                </>
+              )}
+
+              {poll.stage === 'stopped' && renderStoppedContent?.(poll, projection)}
+
+              {poll.stage === 'finalized' && renderFinalizedContent?.(poll, projection)}
+            </>
+          )}
         </div>
       </div>
     </div>

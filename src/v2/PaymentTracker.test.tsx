@@ -525,4 +525,70 @@ describe('V2App — Live Payment Tracker (#10)', () => {
     );
     expect(within(dialog).queryByTestId('payment-sync-error')).not.toBeInTheDocument();
   });
+
+  it('allows retrying inline row and header edits after a transient store failure without retyping', async () => {
+    const user = userEvent.setup();
+    const { adapters, poll } = await createSeededFinalizedWorkspace();
+
+    let failNextStoreCommit = false;
+    const originalTx = adapters.store.updateV2PollTransaction.bind(adapters.store);
+    adapters.store.updateV2PollTransaction = async (pollId, updater) => {
+      if (failNextStoreCommit) {
+        failNextStoreCommit = false;
+        throw new Error('Temporary Firestore outage');
+      }
+      return originalTx(pollId, updater);
+    };
+
+    render(<V2App adapters={adapters} />);
+
+    await user.click(await screen.findByTestId('poll-card-poll-finalized-e2e'));
+    const dialog = await screen.findByRole('dialog', { name: poll.question });
+
+    // 1. Row edit fails transiently in Firestore
+    failNextStoreCommit = true;
+    const aliceNameInput = within(dialog).getByTestId('payment-row-name-tg_101');
+    await user.clear(aliceNameInput);
+    await user.type(aliceNameInput, 'Alice Retried');
+    await user.tab();
+
+    const rowErrorBanner = await within(dialog).findByTestId('payment-sync-error');
+    expect(rowErrorBanner).toHaveTextContent(/Temporary Firestore outage/i);
+    expect(aliceNameInput).toHaveValue('Alice Retried');
+    expect(adapters.controls.getSentMessages()[0].editCount).toBe(0);
+
+    // Retry the exact same edit via focus + Enter after store recovers -> MUST commit & sync!
+    await user.click(aliceNameInput);
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => {
+      expect(within(dialog).queryByTestId('payment-sync-error')).not.toBeInTheDocument();
+      expect(adapters.controls.getSentMessages()[0].editCount).toBe(1);
+    });
+    expect(adapters.controls.getSentMessages()[0].text).toContain(
+      'Alice Retried (@alice): <b>$25.00</b> ❌',
+    );
+
+    // 2. Header edit fails transiently in Firestore
+    failNextStoreCommit = true;
+    const titleInput = within(dialog).getByLabelText(/Payment Summary title/i);
+    await user.clear(titleInput);
+    await user.type(titleInput, '💰 Retried Header');
+    await user.keyboard('{Enter}');
+
+    const headerErrorBanner = await within(dialog).findByTestId('payment-sync-error');
+    expect(headerErrorBanner).toHaveTextContent(/Temporary Firestore outage/i);
+    expect(titleInput).toHaveValue('💰 Retried Header');
+    expect(adapters.controls.getSentMessages()[0].editCount).toBe(1);
+
+    // Retry header edit via focus + blur -> MUST commit & sync!
+    await user.click(titleInput);
+    await user.tab();
+
+    await waitFor(() => {
+      expect(within(dialog).queryByTestId('payment-sync-error')).not.toBeInTheDocument();
+      expect(adapters.controls.getSentMessages()[0].editCount).toBe(2);
+    });
+    expect(adapters.controls.getSentMessages()[0].text).toContain('<b>💰 Retried Header</b>');
+  });
 });

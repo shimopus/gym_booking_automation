@@ -1,4 +1,7 @@
+import { normalizeHandle } from './domain/formatters';
 import type { AuthUser, V2AppSettings } from './types';
+
+export { normalizeHandle };
 
 export const ALLOWLISTED_EMAILS = [
   'shimopus@gmail.com',
@@ -27,12 +30,4 @@ export function isAllowlistedUser(user: AuthUser | null): boolean {
   }
   const normalized = user.email.trim().toLowerCase();
   return (ALLOWLISTED_EMAILS as readonly string[]).includes(normalized);
-}
-
-/**
- * Normalizes a Telegram handle by stripping leading `@` characters, trimming whitespace,
- * and converting to lowercase.
- */
-export function normalizeHandle(handle: string): string {
-  return handle.trim().replace(/^@+/, '').trim().toLowerCase();
 }

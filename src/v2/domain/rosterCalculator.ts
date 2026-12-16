@@ -1,5 +1,9 @@
 import type { Player, RosterPlayerEntry, V2Poll } from '../types';
-import { calculateSessionShare, roundUpToHalfDollar } from './fcfsReplay';
+import {
+  calculateSessionShare,
+  orderRosterEntriesForOption,
+  roundUpToHalfDollar,
+} from './fcfsReplay';
 
 export { calculateSessionShare, roundUpToHalfDollar };
 
@@ -62,40 +66,6 @@ export interface PollRosterCalculation {
   canPublish: boolean;
 }
 
-function getOrderedEntriesForOption(
-  rosterPlayers: Readonly<Record<string, RosterPlayerEntry>>,
-  explicitOrder: readonly string[] | undefined,
-  optionIndex: number,
-): RosterPlayerEntry[] {
-  const eligible = Object.values(rosterPlayers).filter((entry) =>
-    entry.optionIds.includes(optionIndex),
-  );
-
-  if (explicitOrder && explicitOrder.length > 0) {
-    const rankMap = new Map<string, number>();
-    explicitOrder.forEach((playerId, index) => rankMap.set(playerId, index));
-
-    return [...eligible].sort((a, b) => {
-      const rankA = rankMap.get(a.playerId);
-      const rankB = rankMap.get(b.playerId);
-      if (rankA !== undefined && rankB !== undefined) return rankA - rankB;
-      if (rankA !== undefined) return -1;
-      if (rankB !== undefined) return 1;
-      const votedA = a.optionVotedAt[optionIndex] ?? Number.MAX_SAFE_INTEGER;
-      const votedB = b.optionVotedAt[optionIndex] ?? Number.MAX_SAFE_INTEGER;
-      if (votedA !== votedB) return votedA - votedB;
-      return a.playerId.localeCompare(b.playerId);
-    });
-  }
-
-  return [...eligible].sort((a, b) => {
-    const votedA = a.optionVotedAt[optionIndex] ?? Number.MAX_SAFE_INTEGER;
-    const votedB = b.optionVotedAt[optionIndex] ?? Number.MAX_SAFE_INTEGER;
-    if (votedA !== votedB) return votedA - votedB;
-    return a.playerId.localeCompare(b.playerId);
-  });
-}
-
 function isValidEditableSession(poll: V2Poll, optionIndex: number): boolean {
   const option = poll.options[optionIndex];
   return Boolean(option && !option.isFallback);
@@ -116,7 +86,7 @@ export function calculatePollRoster(poll: V2Poll): PollRosterCalculation {
     const isIncluded = !option.isFallback && !excludedSet.has(optionIndex);
     const unselectedSet = new Set(poll.unselectedSessionPlayers?.[optionIndex] ?? []);
 
-    const orderedEntries = getOrderedEntriesForOption(
+    const orderedEntries = orderRosterEntriesForOption(
       rosterPlayers,
       poll.sessionPlayerOrder?.[optionIndex],
       optionIndex,
@@ -313,7 +283,7 @@ export function reorderPlayerInSession(
     return poll;
   }
 
-  const orderedEntries = getOrderedEntriesForOption(
+  const orderedEntries = orderRosterEntriesForOption(
     poll.rosterPlayers ?? {},
     poll.sessionPlayerOrder?.[optionIndex],
     optionIndex,
@@ -402,7 +372,7 @@ export function addPlayerToSessionRoster(
     optionVotedAt: nextOptionVotedAt,
   };
 
-  const currentOrdered = getOrderedEntriesForOption(
+  const currentOrdered = orderRosterEntriesForOption(
     currentRosterPlayers,
     poll.sessionPlayerOrder?.[optionIndex],
     optionIndex,

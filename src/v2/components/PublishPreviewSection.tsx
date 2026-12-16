@@ -6,6 +6,7 @@ import {
   Loader2,
   Send,
 } from 'lucide-react';
+import { formatCurrency, stripLeadingAt } from '../domain/formatters';
 import type { PublishPollResult } from '../domain/publishPoll';
 import {
   MIN_SELECTED_PLAYERS_PER_SESSION,
@@ -32,18 +33,8 @@ export interface PublishPreviewSectionProps {
   }) => Promise<PublishPollResult>;
 }
 
-function formatCurrency(amount: number): string {
-  return `$${amount.toFixed(2)}`;
-}
-
-function cleanHandle(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
-  const cleaned = raw.trim().replace(/^@+/, '').trim();
-  return cleaned.length > 0 ? cleaned : undefined;
-}
-
 function PreviewPlayerMention({ player }: { player: TelegramPlayerMentionInput }) {
-  const handle = cleanHandle(player.username);
+  const handle = stripLeadingAt(player.username);
   if (handle) {
     return (
       <>
@@ -456,7 +447,7 @@ export function PublishPreviewSection({
             onClick={() => {
               void handlePublishClick();
             }}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isPublishing ? (
               <Loader2 className="w-4 h-4 animate-spin" />
