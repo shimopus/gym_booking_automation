@@ -38,6 +38,10 @@ export interface ActivePollsTabProps {
   syncError: string | null;
   onRefresh: () => void;
   onSelectPoll: (poll: V2Poll) => void;
+  title?: string;
+  emptyTitle?: string;
+  emptyDescription?: string;
+  showRefresh?: boolean;
   headerActions?: ReactNode;
   renderCardActions?: (poll: V2Poll) => ReactNode;
 }
@@ -50,6 +54,10 @@ export function ActivePollsTab({
   syncError,
   onRefresh,
   onSelectPoll,
+  title = 'Active Polls',
+  emptyTitle = 'No active polls yet.',
+  emptyDescription = 'Switch to Create Poll to start a new weekly court poll.',
+  showRefresh = true,
   headerActions,
   renderCardActions,
 }: ActivePollsTabProps) {
@@ -65,31 +73,31 @@ export function ActivePollsTab({
       <div className="px-6 py-4 border-b border-neutral-100 bg-neutral-50/40 flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-2">
           <span className="w-1.5 h-4 bg-indigo-500 rounded-full" />
-          <h2 className="text-sm font-bold text-neutral-900 uppercase tracking-wider">
-            Active Polls
-          </h2>
+          <h2 className="text-sm font-bold text-neutral-900 uppercase tracking-wider">{title}</h2>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center flex-wrap gap-2">
           {headerActions}
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={isRefreshing || !hasBotToken}
-            title={
-              hasBotToken
-                ? 'Sync latest votes from Telegram'
-                : 'Configure Telegram Bot Token in Settings to sync votes'
-            }
-            className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 inline-flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-lg border border-indigo-200 hover:border-indigo-300 shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isRefreshing ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="w-3.5 h-3.5" />
-            )}
-            Refresh Results
-          </button>
+          {showRefresh && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={isRefreshing || !hasBotToken}
+              title={
+                hasBotToken
+                  ? 'Sync latest votes from Telegram'
+                  : 'Configure Telegram Bot Token in Settings to sync votes'
+              }
+              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 inline-flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-lg border border-indigo-200 hover:border-indigo-300 shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isRefreshing ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              Refresh Results
+            </button>
+          )}
         </div>
       </div>
 
@@ -113,10 +121,8 @@ export function ActivePollsTab({
               <Send className="w-6 h-6" />
             </div>
             <div>
-              <p className="text-sm font-semibold text-neutral-700">No active polls yet.</p>
-              <p className="text-xs text-neutral-500 mt-1">
-                Switch to Create Poll to start a new weekly court poll.
-              </p>
+              <p className="text-sm font-semibold text-neutral-700">{emptyTitle}</p>
+              <p className="text-xs text-neutral-500 mt-1">{emptyDescription}</p>
             </div>
           </div>
         ) : (
@@ -146,7 +152,11 @@ export function ActivePollsTab({
                   )}
 
                   <div>
-                    <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <div
+                      className={`mb-2.5 flex items-center justify-between gap-2 ${
+                        renderCardActions ? 'pr-16' : ''
+                      }`}
+                    >
                       <PollStageBadge stage={poll.stage} />
                     </div>
 

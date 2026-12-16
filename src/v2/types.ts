@@ -65,6 +65,7 @@ export interface PollOption {
 export interface RosterPlayerEntry {
   playerId: string;
   telegramUserId?: number;
+  isManual?: boolean;
   name: string;
   username?: string;
   optionIds: number[];
