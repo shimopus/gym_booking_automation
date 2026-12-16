@@ -58,6 +58,7 @@ export interface Player {
   telegramUserId?: number;
   name: string;
   username?: string;
+  customName?: boolean;
   createdAt: number;
   updatedAt: number;
 }
