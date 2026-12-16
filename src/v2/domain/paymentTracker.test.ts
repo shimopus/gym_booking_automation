@@ -251,6 +251,72 @@ describe('paymentTracker domain workflows', () => {
     expect(players[0].username).toBe('alice');
   });
 
+  it('sets, updates, validates, and clears row telegramUserId in isolation while skipping Telegram when unchanged', async () => {
+    const { adapters, poll } = await seedFinalizedPollWithSentMessage();
+    await adapters.store.saveV2Player({
+      id: 'manual_1',
+      name: 'Charlie',
+      createdAt: 100,
+      updatedAt: 100,
+    });
+
+    // 1. Setting an invalid telegramUserId (<= 0, decimal, >= 1e12) is rejected without calling Telegram
+    for (const badId of [0, -7, 12.5, Number.NaN, 1_000_000_000_000, 1_735_000_000_000]) {
+      const invalid = await updatePaymentSummaryRow(adapters, poll.id, 'manual_1', {
+        telegramUserId: badId,
+      });
+      expect(invalid.ok).toBe(false);
+      expect(invalid.status).toBe('store_error');
+      expect(invalid.error).toMatch(/Telegram User ID/i);
+    }
+    expect(adapters.controls.getSentMessages()[0].editCount).toBe(0);
+
+    // 2. Setting a valid telegramUserId on handle-less manual row emits tg://user?id= link in Telegram HTML
+    const setId = await updatePaymentSummaryRow(adapters, poll.id, 'manual_1', {
+      telegramUserId: 777888,
+    });
+    expect(setId.ok).toBe(true);
+    expect(setId.status).toBe('synced');
+    expect(setId.poll?.paymentSummary?.rows.find((r) => r.id === 'manual_1')?.telegramUserId).toBe(
+      777888,
+    );
+    expect(adapters.controls.getSentMessages()[0].editCount).toBe(1);
+    expect(adapters.controls.getSentMessages()[0].text).toContain(
+      '<a href="tg://user?id=777888">Charlie</a>: <b>$25.00</b> ✅',
+    );
+
+    // 3. Passing the same telegramUserId skips Telegram
+    const unchanged = await updatePaymentSummaryRow(adapters, poll.id, 'manual_1', {
+      telegramUserId: 777888,
+    });
+    expect(unchanged.ok).toBe(true);
+    expect(unchanged.status).toBe('unchanged');
+    expect(adapters.controls.getSentMessages()[0].editCount).toBe(1);
+
+    // 4. Clearing telegramUserId removes the property cleanly and reverts to plain text Name
+    const cleared = await updatePaymentSummaryRow(adapters, poll.id, 'manual_1', {
+      telegramUserId: null,
+    });
+    expect(cleared.ok).toBe(true);
+    expect(cleared.status).toBe('synced');
+    const charlieRow = cleared.poll?.paymentSummary?.rows.find((r) => r.id === 'manual_1');
+    expect(charlieRow?.telegramUserId).toBeUndefined();
+    expect('telegramUserId' in (charlieRow ?? {})).toBe(false);
+    expect(adapters.controls.getSentMessages()[0].editCount).toBe(2);
+    expect(adapters.controls.getSentMessages()[0].text).toContain('Charlie: <b>$25.00</b> ✅');
+    expect(adapters.controls.getSentMessages()[0].text).not.toContain('tg://user?id=777888');
+
+    // 5. Other rows' amounts and v2Players remain untouched
+    expect(cleared.poll?.paymentSummary?.rows.find((r) => r.id === 'tg_101')?.amount).toBe(25);
+    expect(cleared.poll?.paymentSummary?.rows.find((r) => r.id === 'tg_202')?.amount).toBe(30);
+    let players: { id: string; telegramUserId?: number }[] = [];
+    const unsub = adapters.store.subscribeV2Players((list) => {
+      players = list;
+    });
+    unsub();
+    expect(players.find((p) => p.id === 'manual_1')?.telegramUserId).toBeUndefined();
+  });
+
   it('adds and removes Payment Summary rows immediately without recalculating other rows', async () => {
     const { adapters, poll } = await seedFinalizedPollWithSentMessage();
 

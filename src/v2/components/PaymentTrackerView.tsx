@@ -21,9 +21,12 @@ import type {
   UpdatePaymentSummaryHeaderInput,
   UpdatePaymentSummaryRowPatch,
 } from '../domain/paymentTracker';
+import type { CreateManualPlayerInput } from '../domain/playerDirectory';
 import {
   computePaymentSummaryTotal,
+  isRealTelegramUserId,
   MISSING_PRICE_WARNING_TEXT,
+  parseTelegramUserIdInput,
 } from '../domain/telegramFormatter';
 import type { PaymentSummaryRow, Player, V2Poll } from '../types';
 import { FallbackOptionSection } from './FallbackOptionCard';
@@ -47,10 +50,7 @@ export interface PaymentTrackerViewProps {
   ) => Promise<PaymentTrackerResult>;
   onRemoveRow: (rowId: string) => Promise<PaymentTrackerResult>;
   onResendSummary: () => Promise<PaymentTrackerResult>;
-  onCreateManualPlayer: (input: {
-    name: string;
-    username?: string;
-  }) => Promise<Player>;
+  onCreateManualPlayer: (input: CreateManualPlayerInput) => Promise<Player>;
 }
 
 interface SyncErrorBannerState {
@@ -84,22 +84,33 @@ function PaymentRowCard({
   onUpdateRow,
   onRemoveRow,
 }: PaymentRowCardProps) {
+  const initialRealTgId = isRealTelegramUserId(row.telegramUserId)
+    ? row.telegramUserId
+    : undefined;
   const [nameDraft, setNameDraft] = useState(row.name);
   const [handleDraft, setHandleDraft] = useState(row.username ?? '');
+  const [tgIdDraft, setTgIdDraft] = useState(
+    initialRealTgId !== undefined ? String(initialRealTgId) : '',
+  );
+  const [tgIdError, setTgIdError] = useState<string | null>(null);
   const [amountDraft, setAmountDraft] = useState(row.amount.toFixed(2));
   const [isToggling, setIsToggling] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
 
   const nameFocusedRef = useRef(false);
   const handleFocusedRef = useRef(false);
+  const tgIdFocusedRef = useRef(false);
   const amountFocusedRef = useRef(false);
 
   const lastCommittedNameRef = useRef(row.name);
   const lastCommittedHandleRef = useRef<string | undefined>(stripLeadingAt(row.username));
+  const lastCommittedTgIdRef = useRef<number | undefined>(initialRealTgId);
   const lastCommittedAmountRef = useRef(row.amount);
 
   const committingNameRef = useRef(false);
   const committingHandleRef = useRef(false);
+  const committingTgIdRef = useRef(false);
+  const revertingTgIdRef = useRef(false);
   const committingAmountRef = useRef(false);
 
   useEffect(() => {
@@ -116,6 +127,15 @@ function PaymentRowCard({
       setHandleDraft(cleaned ?? '');
     }
   }, [row.username]);
+
+  useEffect(() => {
+    const realId = isRealTelegramUserId(row.telegramUserId) ? row.telegramUserId : undefined;
+    lastCommittedTgIdRef.current = realId;
+    if (!tgIdFocusedRef.current) {
+      setTgIdDraft(realId !== undefined ? String(realId) : '');
+      setTgIdError(null);
+    }
+  }, [row.telegramUserId]);
 
   useEffect(() => {
     lastCommittedAmountRef.current = row.amount;
@@ -163,6 +183,33 @@ function PaymentRowCard({
       }
     } finally {
       committingHandleRef.current = false;
+    }
+  };
+
+  const commitTgId = async () => {
+    if (committingTgIdRef.current) return;
+    const parsed = parseTelegramUserIdInput(tgIdDraft);
+    if (!parsed.ok) {
+      setTgIdError(parsed.error);
+      return;
+    }
+
+    setTgIdError(null);
+    const nextTgId = parsed.value;
+    if (nextTgId === lastCommittedTgIdRef.current) {
+      setTgIdDraft(nextTgId !== undefined ? String(nextTgId) : '');
+      return;
+    }
+
+    committingTgIdRef.current = true;
+    setTgIdDraft(nextTgId !== undefined ? String(nextTgId) : '');
+    try {
+      const result = await onUpdateRow(row.id, { telegramUserId: nextTgId ?? null });
+      if (result.status !== 'store_error') {
+        lastCommittedTgIdRef.current = nextTgId;
+      }
+    } finally {
+      committingTgIdRef.current = false;
     }
   };
 
@@ -223,6 +270,24 @@ function PaymentRowCard({
     }
   };
 
+  const handleTgIdKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void commitTgId();
+      event.currentTarget.blur();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      event.nativeEvent.stopPropagation();
+      revertingTgIdRef.current = true;
+      setTgIdError(null);
+      setTgIdDraft(
+        lastCommittedTgIdRef.current !== undefined ? String(lastCommittedTgIdRef.current) : '',
+      );
+      event.currentTarget.blur();
+    }
+  };
+
   const handleAmountKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -258,130 +323,171 @@ function PaymentRowCard({
   return (
     <div
       data-testid={`payment-row-${row.id}`}
-      className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-xl border shadow-xs transition-colors ${
+      className={`flex flex-col gap-2 bg-white p-3 rounded-xl border shadow-xs transition-colors ${
         row.paid ? 'border-emerald-200/80' : 'border-neutral-200/80'
       }`}
     >
-      <div className="flex items-center gap-3 min-w-0 flex-1">
-        <div
-          aria-hidden="true"
-          className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 transition-colors ${
-            row.paid
-              ? 'bg-emerald-100 text-emerald-700'
-              : 'bg-neutral-100 text-neutral-500'
-          }`}
-        >
-          {getInitials(row.name)}
-        </div>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <div
+            aria-hidden="true"
+            className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 transition-colors ${
+              row.paid
+                ? 'bg-emerald-100 text-emerald-700'
+                : 'bg-neutral-100 text-neutral-500'
+            }`}
+          >
+            {getInitials(row.name)}
+          </div>
 
-        <div className="min-w-0 flex-1 grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-2">
-          <input
-            type="text"
-            value={nameDraft}
-            aria-label={`Player name for ${row.name}`}
-            data-testid={`payment-row-name-${row.id}`}
-            onFocus={() => {
-              nameFocusedRef.current = true;
-            }}
-            onChange={(event) => setNameDraft(event.target.value)}
-            onBlur={() => {
-              nameFocusedRef.current = false;
-              void commitName();
-            }}
-            onKeyDown={handleNameKeyDown}
-            placeholder="Player name"
-            className="w-full px-1.5 py-0.5 text-sm font-semibold text-neutral-900 bg-transparent border-b border-transparent hover:border-neutral-200 focus:border-indigo-400 focus:outline-none truncate"
-          />
-
-          <div className="flex items-center gap-0.5 min-w-0">
-            <span className="text-xs text-neutral-400 select-none">@</span>
+          <div className="min-w-0 flex-1 grid grid-cols-1 sm:grid-cols-3 gap-1.5 sm:gap-2">
             <input
               type="text"
-              value={handleDraft}
-              aria-label={`Telegram handle for ${row.name}`}
-              data-testid={`payment-row-handle-${row.id}`}
+              value={nameDraft}
+              aria-label={`Player name for ${row.name}`}
+              data-testid={`payment-row-name-${row.id}`}
               onFocus={() => {
-                handleFocusedRef.current = true;
+                nameFocusedRef.current = true;
               }}
-              onChange={(event) => setHandleDraft(event.target.value)}
+              onChange={(event) => setNameDraft(event.target.value)}
               onBlur={() => {
-                handleFocusedRef.current = false;
-                void commitHandle();
+                nameFocusedRef.current = false;
+                void commitName();
               }}
-              onKeyDown={handleHandleKeyDown}
-              placeholder="handle"
-              className="w-full px-1 py-0.5 text-xs text-neutral-600 placeholder:text-neutral-300 bg-transparent border-b border-transparent hover:border-neutral-200 focus:border-indigo-400 focus:outline-none truncate"
+              onKeyDown={handleNameKeyDown}
+              placeholder="Player name"
+              className="w-full px-1.5 py-0.5 text-sm font-semibold text-neutral-900 bg-transparent border-b border-transparent hover:border-neutral-200 focus:border-indigo-400 focus:outline-none truncate"
             />
+
+            <div className="flex items-center gap-0.5 min-w-0">
+              <span className="text-xs text-neutral-400 select-none">@</span>
+              <input
+                type="text"
+                value={handleDraft}
+                aria-label={`Telegram handle for ${row.name}`}
+                data-testid={`payment-row-handle-${row.id}`}
+                onFocus={() => {
+                  handleFocusedRef.current = true;
+                }}
+                onChange={(event) => setHandleDraft(event.target.value)}
+                onBlur={() => {
+                  handleFocusedRef.current = false;
+                  void commitHandle();
+                }}
+                onKeyDown={handleHandleKeyDown}
+                placeholder="handle"
+                className="w-full px-1 py-0.5 text-xs text-neutral-600 placeholder:text-neutral-300 bg-transparent border-b border-transparent hover:border-neutral-200 focus:border-indigo-400 focus:outline-none truncate"
+              />
+            </div>
+
+            <div className="flex items-center gap-1 min-w-0">
+              <span className="text-[11px] text-neutral-400 select-none shrink-0">ID</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={tgIdDraft}
+                aria-label={`Telegram User ID for ${row.name}`}
+                data-testid={`payment-row-tgid-${row.id}`}
+                onFocus={() => {
+                  tgIdFocusedRef.current = true;
+                }}
+                onChange={(event) => {
+                  setTgIdDraft(event.target.value);
+                  if (tgIdError) setTgIdError(null);
+                }}
+                onBlur={() => {
+                  tgIdFocusedRef.current = false;
+                  if (revertingTgIdRef.current) {
+                    revertingTgIdRef.current = false;
+                    return;
+                  }
+                  void commitTgId();
+                }}
+                onKeyDown={handleTgIdKeyDown}
+                placeholder="Telegram ID"
+                className={`w-full px-1 py-0.5 text-xs text-neutral-600 placeholder:text-neutral-300 bg-transparent border-b hover:border-neutral-200 focus:outline-none truncate ${
+                  tgIdError
+                    ? 'border-red-400 focus:border-red-500'
+                    : 'border-transparent focus:border-indigo-400'
+                }`}
+              />
+            </div>
           </div>
         </div>
-      </div>
 
-      <div className="flex items-center justify-end gap-2 shrink-0">
-        <div className="relative flex items-center">
-          <DollarSign className="w-3.5 h-3.5 text-neutral-400 absolute left-2 pointer-events-none" />
-          <input
-            type="number"
-            min="0"
-            step="0.5"
-            value={amountDraft}
-            aria-label={`Amount for ${row.name}`}
-            data-testid={`payment-row-amount-${row.id}`}
-            onFocus={() => {
-              amountFocusedRef.current = true;
+        <div className="flex items-center justify-end gap-2 shrink-0">
+          <div className="relative flex items-center">
+            <DollarSign className="w-3.5 h-3.5 text-neutral-400 absolute left-2 pointer-events-none" />
+            <input
+              type="number"
+              min="0"
+              step="0.5"
+              value={amountDraft}
+              aria-label={`Amount for ${row.name}`}
+              data-testid={`payment-row-amount-${row.id}`}
+              onFocus={() => {
+                amountFocusedRef.current = true;
+              }}
+              onChange={(event) => setAmountDraft(event.target.value)}
+              onBlur={() => {
+                amountFocusedRef.current = false;
+                void commitAmount();
+              }}
+              onKeyDown={handleAmountKeyDown}
+              className="w-24 pl-6 pr-2 py-1 text-xs font-bold text-neutral-900 bg-neutral-50/70 border border-neutral-200 rounded-lg hover:border-neutral-300 focus:bg-white focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-right"
+            />
+          </div>
+
+          <button
+            type="button"
+            disabled={isToggling || isRemoving}
+            aria-pressed={row.paid}
+            aria-label={row.paid ? `Mark ${row.name} unpaid` : `Mark ${row.name} paid`}
+            data-testid={`payment-row-toggle-${row.id}`}
+            onClick={() => {
+              void handleToggle();
             }}
-            onChange={(event) => setAmountDraft(event.target.value)}
-            onBlur={() => {
-              amountFocusedRef.current = false;
-              void commitAmount();
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors disabled:opacity-50 min-w-[84px] justify-center ${
+              row.paid
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 shadow-xs hover:bg-emerald-100/80'
+                : 'bg-white text-neutral-500 border-neutral-200 hover:border-indigo-300 hover:text-indigo-600'
+            }`}
+          >
+            {isToggling ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : row.paid ? (
+              <Check className="w-3.5 h-3.5 text-emerald-600" />
+            ) : (
+              <X className="w-3.5 h-3.5 text-neutral-400" />
+            )}
+            {row.paid ? 'Paid' : 'Unpaid'}
+          </button>
+
+          <button
+            type="button"
+            disabled={isRemoving || isToggling}
+            aria-label={`Remove ${row.name} from Payment Summary`}
+            data-testid={`payment-row-remove-${row.id}`}
+            title="Remove row"
+            onClick={() => {
+              void handleRemove();
             }}
-            onKeyDown={handleAmountKeyDown}
-            className="w-24 pl-6 pr-2 py-1 text-xs font-bold text-neutral-900 bg-neutral-50/70 border border-neutral-200 rounded-lg hover:border-neutral-300 focus:bg-white focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-right"
-          />
+            className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
+          >
+            {isRemoving ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Trash2 className="w-3.5 h-3.5" />
+            )}
+          </button>
         </div>
-
-        <button
-          type="button"
-          disabled={isToggling || isRemoving}
-          aria-pressed={row.paid}
-          aria-label={row.paid ? `Mark ${row.name} unpaid` : `Mark ${row.name} paid`}
-          data-testid={`payment-row-toggle-${row.id}`}
-          onClick={() => {
-            void handleToggle();
-          }}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors disabled:opacity-50 min-w-[84px] justify-center ${
-            row.paid
-              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 shadow-xs hover:bg-emerald-100/80'
-              : 'bg-white text-neutral-500 border-neutral-200 hover:border-indigo-300 hover:text-indigo-600'
-          }`}
-        >
-          {isToggling ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          ) : row.paid ? (
-            <Check className="w-3.5 h-3.5 text-emerald-600" />
-          ) : (
-            <X className="w-3.5 h-3.5 text-neutral-400" />
-          )}
-          {row.paid ? 'Paid' : 'Unpaid'}
-        </button>
-
-        <button
-          type="button"
-          disabled={isRemoving || isToggling}
-          aria-label={`Remove ${row.name} from Payment Summary`}
-          data-testid={`payment-row-remove-${row.id}`}
-          title="Remove row"
-          onClick={() => {
-            void handleRemove();
-          }}
-          className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
-        >
-          {isRemoving ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          ) : (
-            <Trash2 className="w-3.5 h-3.5" />
-          )}
-        </button>
       </div>
+
+      {tgIdError && (
+        <p role="alert" className="text-[11px] text-red-600 font-medium pl-11">
+          {tgIdError}
+        </p>
+      )}
     </div>
   );
 }
@@ -596,10 +702,7 @@ export function PaymentTrackerView({
     }
   };
 
-  const handleCreateAndAddManualPlayer = async (input: {
-    name: string;
-    username?: string;
-  }) => {
+  const handleCreateAndAddManualPlayer = async (input: CreateManualPlayerInput) => {
     const created = await onCreateManualPlayer(input);
     const result = await runMutation(() =>
       onAddPlayer({

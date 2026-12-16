@@ -9,6 +9,8 @@ import {
   formatLineupHtml,
   formatPaymentSummaryHtml,
   formatPlayerMention,
+  isRealTelegramUserId,
+  parseTelegramUserIdInput,
 } from './telegramFormatter';
 
 describe('telegramFormatter', () => {
@@ -41,30 +43,59 @@ describe('telegramFormatter', () => {
       ).toBe('Bob (@bob&lt;tag&gt;&amp;1)');
     });
 
-    it('emits tg://user?id= link ONLY for real positive integer Telegram IDs without handles', () => {
+    it('emits tg://user?id= link for real positive integer Telegram IDs (< 1e12) without handles, including manual Players', () => {
       expect(
         formatPlayerMention({
           name: 'Bob <Setter> & Capt',
           telegramUserId: 456789,
         }),
       ).toBe('<a href="tg://user?id=456789">Bob &lt;Setter&gt; &amp; Capt</a>');
+
+      expect(
+        formatPlayerMention({
+          name: 'Manual With ID',
+          telegramUserId: 999,
+          isManual: true,
+        }),
+      ).toBe('<a href="tg://user?id=999">Manual With ID</a>');
+
+      expect(
+        formatPlayerMention({
+          name: 'Max Valid ID',
+          telegramUserId: 999_999_999_999,
+          isManual: true,
+        }),
+      ).toBe('<a href="tg://user?id=999999999999">Max Valid ID</a>');
     });
 
-    it('renders plain escaped Name for manual Players without handles and never emits tg://user links', () => {
+    it('renders plain escaped Name when neither handle nor valid Telegram User ID (< 1e12) is present', () => {
       expect(
         formatPlayerMention({
           name: 'Manual <Guest> & Friend',
         }),
       ).toBe('Manual &lt;Guest&gt; &amp; Friend');
 
-      // Even if a stale or invalid ID exists on an explicitly manual entry or non-positive/NaN ID
       expect(
         formatPlayerMention({
-          name: 'Flagged Manual',
-          telegramUserId: 999,
+          name: 'Legacy Synthetic Timestamp ID',
+          telegramUserId: 1_000_000_000_000,
           isManual: true,
         }),
-      ).toBe('Flagged Manual');
+      ).toBe('Legacy Synthetic Timestamp ID');
+
+      expect(
+        formatPlayerMention({
+          name: 'Legacy Large Synthetic ID',
+          telegramUserId: 1_735_000_000_000,
+        }),
+      ).toBe('Legacy Large Synthetic ID');
+
+      expect(
+        formatPlayerMention({
+          name: 'Decimal ID',
+          telegramUserId: 123.45,
+        }),
+      ).toBe('Decimal ID');
 
       expect(
         formatPlayerMention({
@@ -86,6 +117,36 @@ describe('telegramFormatter', () => {
           telegramUserId: Number.NaN,
         }),
       ).toBe('NaN ID');
+    });
+  });
+
+  describe('isRealTelegramUserId & parseTelegramUserIdInput', () => {
+    it('accepts positive integers strictly less than 1e12 and rejects invalid or synthetic IDs', () => {
+      expect(isRealTelegramUserId(1)).toBe(true);
+      expect(isRealTelegramUserId(999_999_999_999)).toBe(true);
+      expect(isRealTelegramUserId(undefined)).toBe(false);
+      expect(isRealTelegramUserId(0)).toBe(false);
+      expect(isRealTelegramUserId(-1)).toBe(false);
+      expect(isRealTelegramUserId(12.5)).toBe(false);
+      expect(isRealTelegramUserId(Number.NaN)).toBe(false);
+      expect(isRealTelegramUserId(Number.POSITIVE_INFINITY)).toBe(false);
+      expect(isRealTelegramUserId(1_000_000_000_000)).toBe(false);
+      expect(isRealTelegramUserId(1_735_000_000_000)).toBe(false);
+    });
+
+    it('parses optional Telegram User ID text input with clear validation errors', () => {
+      expect(parseTelegramUserIdInput('')).toEqual({ ok: true, value: undefined });
+      expect(parseTelegramUserIdInput('   ')).toEqual({ ok: true, value: undefined });
+      expect(parseTelegramUserIdInput(' 456789 ')).toEqual({ ok: true, value: 456789 });
+      expect(parseTelegramUserIdInput('999999999999')).toEqual({
+        ok: true,
+        value: 999_999_999_999,
+      });
+
+      for (const bad of ['abc', '123abc', '0', '-5', '12.5', '1e5', '1000000000000', '1735000000000']) {
+        const result = parseTelegramUserIdInput(bad);
+        expect(result.ok, `expected "${bad}" to be rejected`).toBe(false);
+      }
     });
   });
 

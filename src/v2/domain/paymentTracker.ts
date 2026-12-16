@@ -1,7 +1,11 @@
 import type { RuntimeAdapters, TelegramErrorCode } from '../adapters/types';
 import type { PaymentSummaryRow, PaymentSummaryState, V2Poll } from '../types';
 import { stripLeadingAt } from './formatters';
-import { formatPaymentSummaryHtml, isRealTelegramUserId } from './telegramFormatter';
+import {
+  formatPaymentSummaryHtml,
+  INVALID_TELEGRAM_USER_ID_MESSAGE,
+  isRealTelegramUserId,
+} from './telegramFormatter';
 
 export type PaymentTrackerSyncStatus =
   | 'synced'
@@ -32,6 +36,7 @@ export interface UpdatePaymentSummaryHeaderInput {
 export interface UpdatePaymentSummaryRowPatch {
   name?: string;
   username?: string;
+  telegramUserId?: number | null;
   amount?: number;
 }
 
@@ -326,9 +331,10 @@ export async function updatePaymentSummaryHeader(
 }
 
 /**
- * Updates a single Payment Summary row's name, Telegram handle, and/or dollar amount
- * strictly isolated to `poll.paymentSummary` (never mutating `v2Players` or other rows).
- * Renaming preserves existing `username` and `telegramUserId`; skips Telegram when unchanged.
+ * Updates a single Payment Summary row's name, Telegram handle, optional Telegram User ID,
+ * and/or dollar amount strictly isolated to `poll.paymentSummary` (never mutating `v2Players`
+ * or other rows). Renaming preserves existing `username` and `telegramUserId`; skips Telegram
+ * when unchanged.
  */
 export async function updatePaymentSummaryRow(
   adapters: RuntimeAdapters,
@@ -337,6 +343,24 @@ export async function updatePaymentSummaryRow(
   patch: UpdatePaymentSummaryRowPatch,
   options?: PaymentTrackerMutationOptions,
 ): Promise<PaymentTrackerResult> {
+  const hasTelegramUserIdPatch = 'telegramUserId' in patch;
+  let patchedTelegramUserId: number | undefined;
+  if (
+    hasTelegramUserIdPatch &&
+    patch.telegramUserId !== undefined &&
+    patch.telegramUserId !== null
+  ) {
+    if (!isRealTelegramUserId(patch.telegramUserId)) {
+      return {
+        ok: false,
+        status: 'store_error',
+        poll: null,
+        error: INVALID_TELEGRAM_USER_ID_MESSAGE,
+      };
+    }
+    patchedTelegramUserId = patch.telegramUserId;
+  }
+
   return commitAndSyncPaymentSummary(
     adapters,
     pollId,
@@ -357,6 +381,13 @@ export async function updatePaymentSummaryRow(
       const nextUsername =
         'username' in patch ? stripLeadingAt(patch.username) : target.username;
 
+      const currentTelegramUserId = isRealTelegramUserId(target.telegramUserId)
+        ? target.telegramUserId
+        : undefined;
+      const nextTelegramUserId = hasTelegramUserIdPatch
+        ? patchedTelegramUserId
+        : currentTelegramUserId;
+
       let nextAmount = target.amount;
       if (
         patch.amount !== undefined &&
@@ -370,6 +401,7 @@ export async function updatePaymentSummaryRow(
       if (
         nextName === target.name &&
         nextUsername === currentNormalizedUsername &&
+        nextTelegramUserId === currentTelegramUserId &&
         nextAmount === target.amount
       ) {
         return null;
@@ -378,8 +410,8 @@ export async function updatePaymentSummaryRow(
       const updatedRow: PaymentSummaryRow = {
         id: target.id,
         ...(target.playerId ? { playerId: target.playerId } : {}),
-        ...(target.telegramUserId !== undefined
-          ? { telegramUserId: target.telegramUserId }
+        ...(nextTelegramUserId !== undefined
+          ? { telegramUserId: nextTelegramUserId }
           : {}),
         name: nextName,
         ...(nextUsername ? { username: nextUsername } : {}),

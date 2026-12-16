@@ -5,6 +5,15 @@ import type { PollRosterCalculation } from './rosterCalculator';
 export const MISSING_PRICE_WARNING_TEXT =
   '⚠️ Note: Some sessions had missing price data. Totals might be incomplete.';
 
+export const MAX_REAL_TELEGRAM_USER_ID_EXCLUSIVE = 1_000_000_000_000;
+
+export const INVALID_TELEGRAM_USER_ID_MESSAGE =
+  'Telegram User ID must be a positive whole number less than 1,000,000,000,000.';
+
+export type ParsedTelegramUserIdResult =
+  | { ok: true; value: number | undefined }
+  | { ok: false; error: string };
+
 export interface TelegramPlayerMentionInput {
   name: string;
   username?: string;
@@ -33,26 +42,46 @@ export function escapeTelegramHtml(text: string): string {
 }
 
 /**
- * Returns true strictly for real positive integer Telegram user IDs on non-manual Players.
+ * Returns true strictly for real positive integer Telegram user IDs `< 1e12`
+ * (including manually entered Players, while excluding legacy synthetic timestamp IDs `>= 1e12`).
  */
 export function isRealTelegramUserId(
   telegramUserId: number | undefined,
-  isManual?: boolean,
 ): telegramUserId is number {
   return (
-    !isManual &&
     typeof telegramUserId === 'number' &&
     Number.isFinite(telegramUserId) &&
     Number.isInteger(telegramUserId) &&
-    telegramUserId > 0
+    telegramUserId > 0 &&
+    telegramUserId < MAX_REAL_TELEGRAM_USER_ID_EXCLUSIVE
   );
+}
+
+/**
+ * Parses an optional Telegram User ID string entered by an organizer.
+ * Empty/whitespace strings succeed with `value: undefined`; any non-empty input
+ * must be digits representing a positive integer strictly less than `1e12`.
+ */
+export function parseTelegramUserIdInput(raw: string): ParsedTelegramUserIdResult {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: true, value: undefined };
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, error: INVALID_TELEGRAM_USER_ID_MESSAGE };
+  }
+  const parsed = Number(trimmed);
+  if (!isRealTelegramUserId(parsed)) {
+    return { ok: false, error: INVALID_TELEGRAM_USER_ID_MESSAGE };
+  }
+  return { ok: true, value: parsed };
 }
 
 /**
  * Formats a Player display mention for Telegram HTML messages:
  * - Has handle -> `EscapedName (@escapedHandle)`
- * - No handle + real Telegram user ID -> `<a href="tg://user?id=ID">EscapedName</a>`
- * - Manual Player without handle -> `EscapedName`
+ * - No handle + real Telegram user ID (`> 0 && < 1e12`) -> `<a href="tg://user?id=ID">EscapedName</a>`
+ * - Otherwise -> `EscapedName`
  */
 export function formatPlayerMention(player: TelegramPlayerMentionInput): string {
   const escapedName = escapeTelegramHtml(player.name);
@@ -62,7 +91,7 @@ export function formatPlayerMention(player: TelegramPlayerMentionInput): string 
     return `${escapedName} (@${escapeTelegramHtml(handle)})`;
   }
 
-  if (isRealTelegramUserId(player.telegramUserId, player.isManual)) {
+  if (isRealTelegramUserId(player.telegramUserId)) {
     return `<a href="tg://user?id=${player.telegramUserId}">${escapedName}</a>`;
   }
 
@@ -136,7 +165,7 @@ export function buildInitialPaymentSummaryState(
 
   const rows: PaymentSummaryRow[] = sortedPayments.map((payment) => {
     const cleanHandle = stripLeadingAt(payment.username);
-    const hasRealId = isRealTelegramUserId(payment.telegramUserId, payment.isManual);
+    const hasRealId = isRealTelegramUserId(payment.telegramUserId);
     return {
       id: payment.playerId,
       playerId: payment.playerId,

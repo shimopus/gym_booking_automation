@@ -4,6 +4,7 @@ import {
   orderRosterEntriesForOption,
   roundUpToHalfDollar,
 } from './fcfsReplay';
+import { isRealTelegramUserId } from './telegramFormatter';
 
 export { calculateSessionShare, roundUpToHalfDollar };
 
@@ -352,10 +353,13 @@ export function addPlayerToSessionRoster(
     nextOptionVotedAt[optionIndex] = votedAt;
   }
 
-  const resolvedTelegramUserId =
+  const candidateTelegramUserId =
     player.telegramUserId !== undefined
       ? player.telegramUserId
       : existingEntry?.telegramUserId;
+  const resolvedTelegramUserId = isRealTelegramUserId(candidateTelegramUserId)
+    ? candidateTelegramUserId
+    : undefined;
 
   const nextEntry: RosterPlayerEntry = {
     playerId: player.id,

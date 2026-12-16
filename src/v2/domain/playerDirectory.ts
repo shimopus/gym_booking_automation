@@ -6,6 +6,10 @@ import {
   normalizeHandle,
   stripLeadingAt,
 } from './formatters';
+import {
+  INVALID_TELEGRAM_USER_ID_MESSAGE,
+  isRealTelegramUserId,
+} from './telegramFormatter';
 
 export { stripLeadingAt as cleanPlayerHandle };
 
@@ -23,6 +27,7 @@ export interface PlayerReconciliationPlan {
 export interface CreateManualPlayerInput {
   name: string;
   username?: string;
+  telegramUserId?: number;
 }
 
 export interface CreateManualPlayerResult {
@@ -161,8 +166,9 @@ export async function reconcileTelegramVotersToStore(
 }
 
 /**
- * Builds a manual `Player` record (`manual_<id>`) or returns an existing Player when a
- * non-empty normalized `@handle` already exists in the Central Player Directory.
+ * Builds a manual `Player` record (`tg_<telegramUserId>` when a real Telegram User ID is
+ * provided, otherwise `manual_<id>`) or returns an existing Player when the same
+ * `telegramUserId` or normalized `@handle` already exists in the Central Player Directory.
  */
 export function createManualPlayerRecord(
   input: CreateManualPlayerInput,
@@ -174,10 +180,32 @@ export function createManualPlayerRecord(
     throw new Error('Player name is required.');
   }
 
+  let validatedTelegramUserId: number | undefined;
+  if (input.telegramUserId !== undefined) {
+    if (!isRealTelegramUserId(input.telegramUserId)) {
+      throw new Error(INVALID_TELEGRAM_USER_ID_MESSAGE);
+    }
+    validatedTelegramUserId = input.telegramUserId;
+  }
+
+  if (validatedTelegramUserId !== undefined) {
+    const canonicalId = telegramPlayerId(validatedTelegramUserId);
+    const existingByTelegramId = existingPlayers.find(
+      (player) =>
+        player.telegramUserId === validatedTelegramUserId || player.id === canonicalId,
+    );
+    if (existingByTelegramId) {
+      return {
+        player: existingByTelegramId,
+        isNew: false,
+      };
+    }
+  }
+
   const cleanedUsername = stripLeadingAt(input.username);
   const normalized = cleanedUsername ? normalizeHandle(cleanedUsername) : '';
 
-  if (normalized) {
+  if (normalized && validatedTelegramUserId === undefined) {
     const matchingPlayers = existingPlayers.filter(
       (player) => player.username && normalizeHandle(player.username) === normalized,
     );
@@ -192,7 +220,13 @@ export function createManualPlayerRecord(
 
   const now = options?.now ?? Date.now();
   const player: Player = {
-    id: manualPlayerId(options?.idSuffix, now),
+    id:
+      validatedTelegramUserId !== undefined
+        ? telegramPlayerId(validatedTelegramUserId)
+        : manualPlayerId(options?.idSuffix, now),
+    ...(validatedTelegramUserId !== undefined
+      ? { telegramUserId: validatedTelegramUserId }
+      : {}),
     name: cleanedName,
     ...(cleanedUsername ? { username: cleanedUsername } : {}),
     createdAt: now,
@@ -203,8 +237,8 @@ export function createManualPlayerRecord(
 }
 
 /**
- * Filters and ranks Players in the Central Player Directory by name or `@handle`
- * (case-insensitive, stripping leading `@`).
+ * Filters and ranks Players in the Central Player Directory by name, `@handle`
+ * (case-insensitive, stripping leading `@`), or `telegramUserId` (exact or prefix match).
  */
 export function searchPlayers(
   players: readonly Player[],
@@ -225,6 +259,7 @@ export function searchPlayers(
   const isHandleOnlyQuery = trimmed.startsWith('@');
   const lowerQuery = trimmed.toLowerCase();
   const handleQuery = normalizeHandle(trimmed);
+  const isNumericQuery = !isHandleOnlyQuery && /^\d+$/.test(trimmed);
 
   const matched = available.filter((player) => {
     const normalizedHandle = player.username ? normalizeHandle(player.username) : '';
@@ -233,16 +268,36 @@ export function searchPlayers(
     }
     const nameMatches = player.name.toLowerCase().includes(lowerQuery);
     const handleMatches = handleQuery.length > 0 && normalizedHandle.includes(handleQuery);
-    return nameMatches || handleMatches;
+    const idMatches =
+      isNumericQuery &&
+      isRealTelegramUserId(player.telegramUserId) &&
+      String(player.telegramUserId).startsWith(trimmed);
+    return nameMatches || handleMatches || idMatches;
   });
 
   return matched.sort((a, b) => {
+    const aExactId =
+      isNumericQuery &&
+      isRealTelegramUserId(a.telegramUserId) &&
+      String(a.telegramUserId) === trimmed;
+    const bExactId =
+      isNumericQuery &&
+      isRealTelegramUserId(b.telegramUserId) &&
+      String(b.telegramUserId) === trimmed;
+    if (aExactId !== bExactId) return aExactId ? -1 : 1;
+
     const aStarts =
       a.name.toLowerCase().startsWith(lowerQuery) ||
-      (a.username ? normalizeHandle(a.username).startsWith(handleQuery) : false);
+      (a.username ? normalizeHandle(a.username).startsWith(handleQuery) : false) ||
+      (isNumericQuery &&
+        isRealTelegramUserId(a.telegramUserId) &&
+        String(a.telegramUserId).startsWith(trimmed));
     const bStarts =
       b.name.toLowerCase().startsWith(lowerQuery) ||
-      (b.username ? normalizeHandle(b.username).startsWith(handleQuery) : false);
+      (b.username ? normalizeHandle(b.username).startsWith(handleQuery) : false) ||
+      (isNumericQuery &&
+        isRealTelegramUserId(b.telegramUserId) &&
+        String(b.telegramUserId).startsWith(trimmed));
     if (aStarts !== bStarts) return aStarts ? -1 : 1;
     return a.name.localeCompare(b.name);
   });
@@ -264,7 +319,7 @@ export function extractTelegramVoterCandidates(
   for (const poll of sortedPolls) {
     if (!poll.rosterPlayers) continue;
     for (const entry of Object.values(poll.rosterPlayers)) {
-      if (entry.telegramUserId === undefined) continue;
+      if (!isRealTelegramUserId(entry.telegramUserId)) continue;
       byTelegramId.set(entry.telegramUserId, {
         telegramUserId: entry.telegramUserId,
         name: entry.name,

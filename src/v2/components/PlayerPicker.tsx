@@ -1,6 +1,10 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useState, type KeyboardEvent } from 'react';
 import { Plus, Search, UserPlus, Users, X } from 'lucide-react';
-import { searchPlayers } from '../domain/playerDirectory';
+import { searchPlayers, type CreateManualPlayerInput } from '../domain/playerDirectory';
+import {
+  isRealTelegramUserId,
+  parseTelegramUserIdInput,
+} from '../domain/telegramFormatter';
 import type { Player } from '../types';
 
 export interface PlayerPickerOption {
@@ -20,7 +24,7 @@ export interface PlayerPickerProps {
   /** Invoked when selecting an existing Player from Other Sessions or Central Player Directory. */
   onSelectPlayer: (player: PlayerPickerOption) => void | Promise<void>;
   /** Invoked when creating a new manual Player inline (saved immediately to `v2Players`). */
-  onCreateManualPlayer: (input: { name: string; username?: string }) => void | Promise<void>;
+  onCreateManualPlayer: (input: CreateManualPlayerInput) => void | Promise<void>;
   searchPlaceholder?: string;
   submitLabel?: string;
   onClose?: () => void;
@@ -32,13 +36,14 @@ export function PlayerPicker({
   excludePlayerIds,
   onSelectPlayer,
   onCreateManualPlayer,
-  searchPlaceholder = 'Search Players by name or @handle...',
+  searchPlaceholder = 'Search Players by name, @handle, or Telegram ID...',
   submitLabel = 'Add Manual Player',
   onClose,
 }: PlayerPickerProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [manualName, setManualName] = useState('');
   const [manualHandle, setManualHandle] = useState('');
+  const [manualTelegramId, setManualTelegramId] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -82,27 +87,46 @@ export function PlayerPicker({
     }
   };
 
-  const handleManualSubmit = async (event: FormEvent) => {
-    event.preventDefault();
+  const handleManualSubmit = async () => {
+    if (isSubmitting) return;
     const trimmedName = manualName.trim();
     if (!trimmedName) {
       setFormError('Enter a Player name.');
       return;
     }
 
+    const parsedTelegramId = parseTelegramUserIdInput(manualTelegramId);
+    if (!parsedTelegramId.ok) {
+      setFormError(parsedTelegramId.error);
+      return;
+    }
+
+    const trimmedHandle = manualHandle.trim();
     setFormError(null);
     setIsSubmitting(true);
     try {
       await onCreateManualPlayer({
         name: trimmedName,
-        username: manualHandle.trim() || undefined,
+        ...(trimmedHandle ? { username: trimmedHandle } : {}),
+        ...(parsedTelegramId.value !== undefined
+          ? { telegramUserId: parsedTelegramId.value }
+          : {}),
       });
       setManualName('');
       setManualHandle('');
+      setManualTelegramId('');
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to create manual Player.');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleManualInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      void handleManualSubmit();
     }
   };
 
@@ -160,9 +184,11 @@ export function PlayerPicker({
               >
                 <Plus className="w-3 h-3 text-indigo-500" />
                 <span className="font-medium">{voter.name}</span>
-                {voter.username && (
+                {voter.username ? (
                   <span className="text-indigo-500/80">@{voter.username}</span>
-                )}
+                ) : isRealTelegramUserId(voter.telegramUserId) ? (
+                  <span className="text-indigo-500/80">ID: {voter.telegramUserId}</span>
+                ) : null}
               </button>
             ))}
           </div>
@@ -198,21 +224,18 @@ export function PlayerPicker({
               >
                 <Plus className="w-3 h-3 text-emerald-600" />
                 <span className="font-medium">{player.name}</span>
-                {player.username && (
+                {player.username ? (
                   <span className="text-neutral-400">@{player.username}</span>
-                )}
+                ) : isRealTelegramUserId(player.telegramUserId) ? (
+                  <span className="text-neutral-400">ID: {player.telegramUserId}</span>
+                ) : null}
               </button>
             ))}
           </div>
         )}
       </div>
 
-      <form
-        onSubmit={(event) => {
-          void handleManualSubmit(event);
-        }}
-        className="pt-2.5 border-t border-indigo-100 space-y-2"
-      >
+      <div className="pt-2.5 border-t border-indigo-100 space-y-2">
         <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-neutral-600">
           <UserPlus className="w-3.5 h-3.5 text-indigo-500" />
           New Manual Player
@@ -225,6 +248,7 @@ export function PlayerPicker({
               setManualName(event.target.value);
               if (formError) setFormError(null);
             }}
+            onKeyDown={handleManualInputKeyDown}
             aria-label="Manual Player name"
             placeholder="Player name"
             className="flex-1 px-3 py-1.5 text-xs bg-white border border-neutral-200 rounded-lg text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
@@ -232,14 +256,34 @@ export function PlayerPicker({
           <input
             type="text"
             value={manualHandle}
-            onChange={(event) => setManualHandle(event.target.value)}
+            onChange={(event) => {
+              setManualHandle(event.target.value);
+              if (formError) setFormError(null);
+            }}
+            onKeyDown={handleManualInputKeyDown}
             aria-label="Manual Player handle"
             placeholder="@handle (optional)"
-            className="sm:w-44 px-3 py-1.5 text-xs bg-white border border-neutral-200 rounded-lg text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
+            className="sm:w-36 px-3 py-1.5 text-xs bg-white border border-neutral-200 rounded-lg text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
+          />
+          <input
+            type="text"
+            inputMode="numeric"
+            value={manualTelegramId}
+            onChange={(event) => {
+              setManualTelegramId(event.target.value);
+              if (formError) setFormError(null);
+            }}
+            onKeyDown={handleManualInputKeyDown}
+            aria-label="Manual Player Telegram User ID"
+            placeholder="Telegram ID (optional)"
+            className="sm:w-40 px-3 py-1.5 text-xs bg-white border border-neutral-200 rounded-lg text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
           />
           <button
-            type="submit"
+            type="button"
             disabled={isSubmitting}
+            onClick={() => {
+              void handleManualSubmit();
+            }}
             className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors disabled:opacity-50 shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -251,7 +295,7 @@ export function PlayerPicker({
             {formError}
           </p>
         )}
-      </form>
+      </div>
     </div>
   );
 }
