@@ -1,5 +1,5 @@
 import type { RuntimeAdapters, TelegramError } from '../adapters/types';
-import { mirrorStoppedPollToLegacy } from '../legacyBridge/stopMirror';
+import { mirrorStoppedPollToLegacy } from '../legacyBridge';
 import type { TelegramUpdate, V2Poll } from '../types';
 import { buildStoppedPollSnapshot } from './fcfsReplay';
 

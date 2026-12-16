@@ -1,7 +1,13 @@
 import type { StoreAuthAdapter } from '../adapters/types';
-import { normalizeHandle } from '../constants';
 import type { Player, StoredRawUpdate, V2Poll } from '../types';
 import { telegramPlayerId } from './fcfsReplay';
+import {
+  buildTelegramDisplayName,
+  normalizeHandle,
+  stripLeadingAt,
+} from './formatters';
+
+export { stripLeadingAt as cleanPlayerHandle };
 
 export interface TelegramVoterCandidate {
   telegramUserId: number;
@@ -26,12 +32,6 @@ export interface CreateManualPlayerResult {
 
 let manualIdCounter = 0;
 
-export function cleanPlayerHandle(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
-  const cleaned = raw.trim().replace(/^@+/, '').trim();
-  return cleaned.length > 0 ? cleaned : undefined;
-}
-
 function generateManualSuffix(now: number): string {
   manualIdCounter += 1;
   const rand = Math.random().toString(36).slice(2, 8);
@@ -41,21 +41,6 @@ function generateManualSuffix(now: number): string {
 export function manualPlayerId(suffix?: string, now: number = Date.now()): string {
   const cleanSuffix = suffix?.trim() || generateManualSuffix(now);
   return cleanSuffix.startsWith('manual_') ? cleanSuffix : `manual_${cleanSuffix}`;
-}
-
-function buildTelegramUserName(
-  firstName: string | undefined,
-  lastName: string | undefined,
-  username: string | undefined,
-  telegramUserId: number,
-): string {
-  const joined = [firstName, lastName]
-    .map((part) => part?.trim())
-    .filter((part): part is string => Boolean(part && part.length > 0))
-    .join(' ');
-  if (joined) return joined;
-  if (username) return username;
-  return String(telegramUserId);
 }
 
 /**
@@ -100,7 +85,7 @@ export function planTelegramVoterReconciliation(
 
   for (const candidate of latestByTelegramId.values()) {
     const id = telegramPlayerId(candidate.telegramUserId);
-    const cleanedUsername = cleanPlayerHandle(candidate.username);
+    const cleanedUsername = stripLeadingAt(candidate.username);
     const normalizedHandle = cleanedUsername ? normalizeHandle(cleanedUsername) : '';
     const cleanedName =
       candidate.name.trim() || cleanedUsername || String(candidate.telegramUserId);
@@ -115,7 +100,7 @@ export function planTelegramVoterReconciliation(
       manualByHandle.delete(normalizedHandle);
     }
 
-    const existingUsername = cleanPlayerHandle(existing?.username);
+    const existingUsername = stripLeadingAt(existing?.username);
     const needsUpsert =
       !existing ||
       existing.telegramUserId !== candidate.telegramUserId ||
@@ -189,7 +174,7 @@ export function createManualPlayerRecord(
     throw new Error('Player name is required.');
   }
 
-  const cleanedUsername = cleanPlayerHandle(input.username);
+  const cleanedUsername = stripLeadingAt(input.username);
   const normalized = cleanedUsername ? normalizeHandle(cleanedUsername) : '';
 
   if (normalized) {
@@ -302,8 +287,8 @@ export function extractTelegramVoterCandidates(
   for (const update of allUpdates) {
     const answer = update.poll_answer;
     if (!answer) continue;
-    const username = cleanPlayerHandle(answer.user.username);
-    const name = buildTelegramUserName(
+    const username = stripLeadingAt(answer.user.username);
+    const name = buildTelegramDisplayName(
       answer.user.first_name,
       answer.user.last_name,
       username,

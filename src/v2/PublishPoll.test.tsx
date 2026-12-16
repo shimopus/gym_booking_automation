@@ -146,8 +146,10 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
       expect(summaryBubble).toHaveTextContent('Alice & Co: $33.50 ❌');
     });
 
-    // Publish and verify exact escaped Telegram HTML output omits Total to collect and uses real IDs only
-    await user.click(within(dialog).getByRole('button', { name: /Publish & Finalize/i }));
+    // Publish button uses emerald green styling per spec and sends exact escaped HTML output
+    const publishBtn = within(dialog).getByRole('button', { name: /Publish & Finalize/i });
+    expect(publishBtn.className).toContain('bg-emerald-600');
+    await user.click(publishBtn);
 
     await waitFor(() => {
       expect(adapters.controls.getSentMessages()).toHaveLength(2);

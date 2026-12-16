@@ -1,5 +1,6 @@
-import { useEffect, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { AlertCircle, Loader2, X } from 'lucide-react';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 
 export interface ConfirmModalProps {
   title: string;
@@ -30,15 +31,7 @@ export function ConfirmModal({
   onConfirm,
   onClose,
 }: ConfirmModalProps) {
-  useEffect(() => {
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && !isConfirming) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isConfirming, onClose]);
+  useEscapeKey(onClose, !isConfirming);
 
   return (
     <div

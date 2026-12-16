@@ -601,4 +601,236 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
     expect(manualSam?.telegramUserId).toBeUndefined();
     expect(persistedStopped?.sessionPlayerOrder?.[0]).toEqual([manualSam?.playerId, 'tg_42']);
   });
+
+  it('renders archived Stopped and Finalized polls strictly read-only until returned to Active Polls', async () => {
+    const user = userEvent.setup();
+
+    const archivedStoppedPoll: V2Poll = {
+      id: 'poll-archived-stopped-ro',
+      messageId: 701,
+      chatId: '-5037930746',
+      question: 'Archived Stopped Inspection',
+      options: [
+        { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 90, isFallback: false },
+        { text: FALLBACK_OPTION_TEXT, isFallback: true },
+      ],
+      createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
+      stage: 'stopped',
+      stoppedAt: Date.UTC(2026, 11, 10, 15, 0, 0),
+      archived: true,
+      archivedAt: Date.UTC(2026, 11, 10, 16, 0, 0),
+      rosterPlayers: {
+        tg_1: {
+          playerId: 'tg_1',
+          telegramUserId: 1,
+          name: 'Alice',
+          username: 'alice',
+          optionIds: [0],
+          optionVotedAt: { 0: 1 },
+        },
+        tg_2: {
+          playerId: 'tg_2',
+          telegramUserId: 2,
+          name: 'Bob',
+          optionIds: [0],
+          optionVotedAt: { 0: 2 },
+        },
+        tg_3: {
+          playerId: 'tg_3',
+          telegramUserId: 3,
+          name: 'Charlie',
+          optionIds: [0],
+          optionVotedAt: { 0: 3 },
+        },
+      },
+      sessionPlayerOrder: { 0: ['tg_1', 'tg_2', 'tg_3'] },
+    };
+
+    const archivedFinalizedPoll: V2Poll = {
+      id: 'poll-archived-finalized-ro',
+      messageId: 702,
+      chatId: '-5037930746',
+      question: 'Archived Finalized Inspection',
+      options: [{ text: 'Thu 12/17 | 8PM - 10PM | VB2', courtPrice: 120, isFallback: false }],
+      createdAt: Date.UTC(2026, 11, 9, 12, 0, 0),
+      stage: 'finalized',
+      stoppedAt: Date.UTC(2026, 11, 9, 15, 0, 0),
+      finalizedAt: Date.UTC(2026, 11, 9, 16, 0, 0),
+      archived: true,
+      archivedAt: Date.UTC(2026, 11, 9, 17, 0, 0),
+      rosterPlayers: {
+        tg_1: {
+          playerId: 'tg_1',
+          telegramUserId: 1,
+          name: 'Alice',
+          username: 'alice',
+          optionIds: [0],
+          optionVotedAt: { 0: 1 },
+        },
+      },
+      sessionPlayerOrder: { 0: ['tg_1'] },
+      paymentSummary: {
+        messageId: 1001,
+        chatId: '-5037930746',
+        title: '💰 Summary Payments',
+        instructions: 'Zelle: 555-1234',
+        rows: [
+          {
+            id: 'tg_1',
+            playerId: 'tg_1',
+            telegramUserId: 1,
+            name: 'Alice',
+            username: 'alice',
+            amount: 40,
+            paid: true,
+          },
+          {
+            id: 'tg_2',
+            playerId: 'tg_2',
+            telegramUserId: 2,
+            name: 'Bob',
+            amount: 40,
+            paid: false,
+          },
+        ],
+        hasMissingPriceWarning: false,
+        renderedText: '<b>💰 Summary Payments</b>',
+        sentAt: Date.UTC(2026, 11, 9, 16, 0, 0),
+        updatedAt: Date.UTC(2026, 11, 9, 16, 0, 0),
+      },
+    };
+
+    const adapters = createInMemoryAdapters({
+      user: ORGANIZER,
+      telegramSettings: { tgBotToken: 'bot-token', lastUpdateId: 0 },
+      v2Polls: [archivedStoppedPoll, archivedFinalizedPoll],
+    });
+
+    render(<V2App adapters={adapters} />);
+
+    // Open Archived Polls view
+    await user.click(screen.getByRole('button', { name: /archived/i }));
+
+    // 1. Archived Stopped poll is read-only: clear banner, no RosterPreparationView, no PublishPreviewSection
+    await user.click(screen.getByTestId('poll-card-poll-archived-stopped-ro'));
+    const stoppedDialog = screen.getByRole('dialog', { name: /Archived Stopped Inspection/i });
+    expect(within(stoppedDialog).getByTestId('archived-readonly-banner')).toHaveTextContent(
+      /return.*active polls/i,
+    );
+    expect(within(stoppedDialog).queryByTestId('roster-preparation-view')).not.toBeInTheDocument();
+    expect(within(stoppedDialog).queryByTestId('publish-preview-section')).not.toBeInTheDocument();
+    expect(
+      within(stoppedDialog).queryByRole('button', { name: /publish & finalize/i }),
+    ).not.toBeInTheDocument();
+    expect(within(stoppedDialog).queryByLabelText(/court price/i)).not.toBeInTheDocument();
+    // Still shows read-only voter breakdown
+    const archivedSession0 = within(stoppedDialog).getByTestId('archived-session-0');
+    expect(within(archivedSession0).getByText('Alice')).toBeInTheDocument();
+    expect(within(archivedSession0).getByText('Bob')).toBeInTheDocument();
+
+    // Return Stopped poll to Active Polls -> becomes editable & publishable again
+    await user.click(within(stoppedDialog).getByRole('button', { name: /return to active/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    // 2. Archived Finalized poll is read-only: clear banner, read-only payment summary, no mutable controls
+    await user.click(screen.getByTestId('poll-card-poll-archived-finalized-ro'));
+    const finalizedDialog = screen.getByRole('dialog', { name: /Archived Finalized Inspection/i });
+    expect(within(finalizedDialog).getByTestId('archived-readonly-banner')).toHaveTextContent(
+      /return.*active polls/i,
+    );
+    expect(within(finalizedDialog).queryByTestId('payment-tracker-view')).not.toBeInTheDocument();
+    expect(within(finalizedDialog).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(
+      within(finalizedDialog).queryByRole('button', { name: /mark .* paid/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(finalizedDialog).queryByRole('button', { name: /add player/i }),
+    ).not.toBeInTheDocument();
+    // Read-only summary still displays payment state & original breakdown
+    expect(within(finalizedDialog).getByText('💰 Summary Payments')).toBeInTheDocument();
+    expect(within(finalizedDialog).getByText(/Total to collect: \$80\.00/)).toBeInTheDocument();
+    expect(within(finalizedDialog).getByText('Bob')).toBeInTheDocument();
+    await user.click(within(finalizedDialog).getByRole('button', { name: /return to active/i }));
+
+    // Switch back to Active Polls -> verify both unlocked cleanly
+    await user.click(screen.getByRole('button', { name: /^active$/i }));
+
+    await user.click(screen.getByTestId('poll-card-poll-archived-stopped-ro'));
+    const activeStoppedDialog = screen.getByRole('dialog', { name: /Archived Stopped Inspection/i });
+    expect(within(activeStoppedDialog).getByTestId('roster-preparation-view')).toBeInTheDocument();
+    expect(within(activeStoppedDialog).getByTestId('publish-preview-section')).toBeInTheDocument();
+    await user.click(within(activeStoppedDialog).getByRole('button', { name: /close/i }));
+
+    await user.click(screen.getByTestId('poll-card-poll-archived-finalized-ro'));
+    const activeFinalizedDialog = screen.getByRole('dialog', {
+      name: /Archived Finalized Inspection/i,
+    });
+    expect(within(activeFinalizedDialog).getByTestId('payment-tracker-view')).toBeInTheDocument();
+  });
+
+  it('deletes the mirrored or imported legacy poll document on permanent delete so it cannot reappear in Import from Legacy', async () => {
+    const user = userEvent.setup();
+
+    const archivedMirroredPoll: V2Poll = {
+      id: 'poll-mirrored-delete',
+      messageId: 801,
+      chatId: '-5037930746',
+      question: 'Mirrored Poll To Delete',
+      options: [{ text: 'Wed 12/16 | 8PM - 10PM | VB1', courtPrice: 220, isFallback: false }],
+      createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
+      stage: 'stopped',
+      stoppedAt: Date.UTC(2026, 11, 10, 15, 0, 0),
+      archived: true,
+      archivedAt: Date.UTC(2026, 11, 10, 16, 0, 0),
+      rosterPlayers: {},
+      sessionPlayerOrder: { 0: [] },
+    };
+
+    const legacyMirror: LegacyPoll = {
+      id: archivedMirroredPoll.id,
+      messageId: 801,
+      question: 'Mirrored Poll To Delete',
+      options: [{ text: 'Wed 12/16 | 8PM - 10PM | VB1', price2h: 220 }],
+      createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
+      isStopped: true,
+      voterAnswers: {},
+    };
+
+    const adapters = createInMemoryAdapters({
+      user: ORGANIZER,
+      telegramSettings: { tgBotToken: '', tgChatId: '-5037930746', lastUpdateId: 0 },
+      v2Polls: [archivedMirroredPoll],
+      legacyPolls: [legacyMirror],
+    });
+
+    let latestLegacyPolls: LegacyPoll[] = [];
+    const unsubLegacy = adapters.store.subscribeLegacyPolls((polls) => {
+      latestLegacyPolls = polls;
+    });
+
+    render(<V2App adapters={adapters} />);
+
+    // Before permanent delete, poll is already in v2Polls so Import from Legacy is hidden
+    expect(screen.queryByRole('button', { name: /import from legacy/i })).not.toBeInTheDocument();
+
+    // Switch to Archived view and permanently delete the poll
+    await user.click(screen.getByRole('button', { name: /archived/i }));
+    const archivedCard = screen.getByTestId('poll-card-poll-mirrored-delete');
+    await user.click(within(archivedCard).getByRole('button', { name: /delete permanently/i }));
+    const deleteDialog = screen.getByRole('dialog', { name: /permanently delete poll/i });
+    await user.click(within(deleteDialog).getByRole('button', { name: /delete permanently/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('poll-card-poll-mirrored-delete')).not.toBeInTheDocument();
+    });
+
+    // Legacy mirror doc was deleted too -> Import from Legacy MUST NOT reappear!
+    expect(latestLegacyPolls).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: /^active$/i }));
+    expect(screen.queryByRole('button', { name: /import from legacy/i })).not.toBeInTheDocument();
+
+    unsubLegacy();
+  });
 });

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle, CalendarDays, Download, Loader2, X } from 'lucide-react';
-import { isLegacyFallbackOption } from '../legacyBridge/importLegacy';
+import { formatCurrency } from '../domain/formatters';
+import { useEscapeKey } from '../hooks/useEscapeKey';
+import { getLegacyPollPreview } from '../legacyBridge';
 import type { LegacyPoll, SavedChat } from '../types';
 import { PollStageBadge } from './ActivePollsTab';
 
@@ -32,15 +34,7 @@ export function ImportLegacyModal({
     }
   }, [legacyPolls.length, onClose]);
 
-  useEffect(() => {
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && !isImporting) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isImporting, onClose]);
+  useEscapeKey(onClose, !isImporting);
 
   const handleImportClick = async (poll: LegacyPoll) => {
     if (!trimmedChatId) {
@@ -179,30 +173,27 @@ export function ImportLegacyModal({
                     </p>
 
                     <ul className="space-y-1">
-                      {poll.options.map((opt, idx) => {
-                        const isFallback = isLegacyFallbackOption(opt.text);
-                        return (
-                          <li
-                            key={`${poll.id}-opt-${idx}`}
-                            className="text-xs text-neutral-600 flex items-center gap-2"
-                          >
-                            <span className={isFallback ? 'italic text-neutral-400' : ''}>
-                              {opt.text}
+                      {getLegacyPollPreview(poll).map((opt, idx) => (
+                        <li
+                          key={`${poll.id}-opt-${idx}`}
+                          className="text-xs text-neutral-600 flex items-center gap-2"
+                        >
+                          <span className={opt.isFallback ? 'italic text-neutral-400' : ''}>
+                            {opt.text}
+                          </span>
+                          {opt.isFallback ? (
+                            <span className="text-[10px] font-semibold bg-neutral-100 text-neutral-500 px-1.5 py-0.5 rounded">
+                              Fallback Option
                             </span>
-                            {isFallback ? (
-                              <span className="text-[10px] font-semibold bg-neutral-100 text-neutral-500 px-1.5 py-0.5 rounded">
-                                Fallback Option
+                          ) : (
+                            opt.courtPrice !== undefined && (
+                              <span className="text-[10px] font-semibold bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded">
+                                {formatCurrency(opt.courtPrice)}
                               </span>
-                            ) : (
-                              typeof opt.price2h === 'number' && (
-                                <span className="text-[10px] font-semibold bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded">
-                                  ${opt.price2h.toFixed(2)}
-                                </span>
-                              )
-                            )}
-                          </li>
-                        );
-                      })}
+                            )
+                          )}
+                        </li>
+                      ))}
                     </ul>
                   </div>
 

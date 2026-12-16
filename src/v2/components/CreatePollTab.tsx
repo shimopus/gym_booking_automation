@@ -19,7 +19,7 @@ import {
   type BuiltPollPayload,
   type SessionDraft,
 } from '../domain/pollBuilder';
-import { mirrorCreatePollToLegacy } from '../legacyBridge/createMirror';
+import { mirrorCreatePollToLegacy } from '../legacyBridge';
 import type { V2AppSettings, V2Poll } from '../types';
 import { ConfirmPollModal } from './ConfirmPollModal';
 

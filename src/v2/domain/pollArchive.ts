@@ -1,4 +1,5 @@
 import type { RuntimeAdapters } from '../adapters/types';
+import { deleteLegacyPollMirror } from '../legacyBridge';
 import type { V2Poll } from '../types';
 import { stopAndSnapshotPoll, type VoteSyncController } from './voteSync';
 
@@ -108,9 +109,10 @@ export async function unarchivePoll(
 }
 
 /**
- * Permanently deletes an archived poll and all matching `rawUpdates` documents.
+ * Permanently deletes an archived poll, all matching `rawUpdates` documents, and any
+ * mirrored/imported legacy `polls/{id}` document via `legacyBridge`.
  * Deletes `rawUpdates` first via `store.deleteRawUpdatesForPoll` (which chunks batches safely
- * under Firestore's 500-op limit), then removes the `v2Polls` document.
+ * under Firestore's 500-op limit), then removes `v2Polls/{id}`, then cleans up legacy `polls/{id}`.
  */
 export async function permanentlyDeleteArchivedPoll(
   adapters: RuntimeAdapters,
@@ -126,6 +128,7 @@ export async function permanentlyDeleteArchivedPoll(
   try {
     const deletedUpdatesCount = await adapters.store.deleteRawUpdatesForPoll(poll.id);
     await adapters.store.deleteV2Poll(poll.id);
+    await deleteLegacyPollMirror(adapters.store, poll.id);
     return { ok: true, deletedUpdatesCount };
   } catch (err) {
     return {

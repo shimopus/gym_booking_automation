@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { normalizeHandle } from '../constants';
 import { normalizeHandles, reorderList } from '../domain/settings';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { SavedChat, V2AppSettings } from '../types';
 
 export interface SettingsModalProps {
@@ -65,15 +66,7 @@ export function SettingsModal({
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  useEffect(() => {
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && !isSaving) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isSaving, onClose]);
+  useEscapeKey(onClose, !isSaving);
 
   const handleAddChat = () => {
     setChatError(null);

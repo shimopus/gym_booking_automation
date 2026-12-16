@@ -452,6 +452,11 @@ export function createInMemoryAdapters(
       });
     },
 
+    async getV2Poll(pollId: string): Promise<V2Poll | null> {
+      const poll = v2PollsMap.get(pollId);
+      return poll ? deepClone(poll) : null;
+    },
+
     async saveV2Poll(poll: V2Poll): Promise<void> {
       v2PollsMap.set(poll.id, deepClone(poll));
       notifyPolls();
@@ -561,6 +566,12 @@ export function createInMemoryAdapters(
     async saveLegacyPoll(poll: LegacyPoll): Promise<void> {
       legacyPollsMap.set(poll.id, deepClone(poll));
       notifyLegacyPolls();
+    },
+
+    async deleteLegacyPoll(pollId: string): Promise<void> {
+      if (legacyPollsMap.delete(pollId)) {
+        notifyLegacyPolls();
+      }
     },
   };
 

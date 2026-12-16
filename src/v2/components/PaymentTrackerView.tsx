@@ -14,18 +14,19 @@ import {
   X,
 } from 'lucide-react';
 import type { PollVoteProjection, ProjectedOption } from '../domain/fcfsReplay';
+import { formatCurrency, stripLeadingAt } from '../domain/formatters';
 import type {
   AddPaymentSummaryRowInput,
   PaymentTrackerResult,
   UpdatePaymentSummaryHeaderInput,
   UpdatePaymentSummaryRowPatch,
 } from '../domain/paymentTracker';
-import { cleanPlayerHandle } from '../domain/playerDirectory';
 import {
   computePaymentSummaryTotal,
   MISSING_PRICE_WARNING_TEXT,
 } from '../domain/telegramFormatter';
 import type { PaymentSummaryRow, Player, V2Poll } from '../types';
+import { FallbackOptionSection } from './FallbackOptionCard';
 import { PlayerPicker, type PlayerPickerOption } from './PlayerPicker';
 
 export interface PaymentTrackerViewProps {
@@ -57,10 +58,6 @@ interface SyncErrorBannerState {
   canResend: boolean;
 }
 
-function formatCurrency(amount: number): string {
-  return `$${amount.toFixed(2)}`;
-}
-
 function getInitials(name: string): string {
   const parts = name
     .trim()
@@ -74,7 +71,10 @@ function getInitials(name: string): string {
 interface PaymentRowCardProps {
   row: PaymentSummaryRow;
   onTogglePaid: (rowId: string) => Promise<void>;
-  onUpdateRow: (rowId: string, patch: UpdatePaymentSummaryRowPatch) => Promise<void>;
+  onUpdateRow: (
+    rowId: string,
+    patch: UpdatePaymentSummaryRowPatch,
+  ) => Promise<PaymentTrackerResult>;
   onRemoveRow: (rowId: string) => Promise<void>;
 }
 
@@ -95,8 +95,12 @@ function PaymentRowCard({
   const amountFocusedRef = useRef(false);
 
   const lastCommittedNameRef = useRef(row.name);
-  const lastCommittedHandleRef = useRef<string | undefined>(cleanPlayerHandle(row.username));
+  const lastCommittedHandleRef = useRef<string | undefined>(stripLeadingAt(row.username));
   const lastCommittedAmountRef = useRef(row.amount);
+
+  const committingNameRef = useRef(false);
+  const committingHandleRef = useRef(false);
+  const committingAmountRef = useRef(false);
 
   useEffect(() => {
     lastCommittedNameRef.current = row.name;
@@ -106,7 +110,7 @@ function PaymentRowCard({
   }, [row.name]);
 
   useEffect(() => {
-    const cleaned = cleanPlayerHandle(row.username);
+    const cleaned = stripLeadingAt(row.username);
     lastCommittedHandleRef.current = cleaned;
     if (!handleFocusedRef.current) {
       setHandleDraft(cleaned ?? '');
@@ -120,7 +124,8 @@ function PaymentRowCard({
     }
   }, [row.amount]);
 
-  const commitName = () => {
+  const commitName = async () => {
+    if (committingNameRef.current) return;
     const trimmed = nameDraft.trim();
     if (!trimmed) {
       setNameDraft(lastCommittedNameRef.current);
@@ -130,23 +135,39 @@ function PaymentRowCard({
       setNameDraft(trimmed);
       return;
     }
-    lastCommittedNameRef.current = trimmed;
+    committingNameRef.current = true;
     setNameDraft(trimmed);
-    void onUpdateRow(row.id, { name: trimmed });
+    try {
+      const result = await onUpdateRow(row.id, { name: trimmed });
+      if (result.status !== 'store_error') {
+        lastCommittedNameRef.current = trimmed;
+      }
+    } finally {
+      committingNameRef.current = false;
+    }
   };
 
-  const commitHandle = () => {
-    const cleaned = cleanPlayerHandle(handleDraft);
+  const commitHandle = async () => {
+    if (committingHandleRef.current) return;
+    const cleaned = stripLeadingAt(handleDraft);
     if (cleaned === lastCommittedHandleRef.current) {
       setHandleDraft(cleaned ?? '');
       return;
     }
-    lastCommittedHandleRef.current = cleaned;
+    committingHandleRef.current = true;
     setHandleDraft(cleaned ?? '');
-    void onUpdateRow(row.id, { username: cleaned ?? '' });
+    try {
+      const result = await onUpdateRow(row.id, { username: cleaned ?? '' });
+      if (result.status !== 'store_error') {
+        lastCommittedHandleRef.current = cleaned;
+      }
+    } finally {
+      committingHandleRef.current = false;
+    }
   };
 
-  const commitAmount = () => {
+  const commitAmount = async () => {
+    if (committingAmountRef.current) return;
     const trimmed = amountDraft.trim();
     if (!trimmed) {
       setAmountDraft(lastCommittedAmountRef.current.toFixed(2));
@@ -162,15 +183,22 @@ function PaymentRowCard({
       setAmountDraft(rounded.toFixed(2));
       return;
     }
-    lastCommittedAmountRef.current = rounded;
+    committingAmountRef.current = true;
     setAmountDraft(rounded.toFixed(2));
-    void onUpdateRow(row.id, { amount: rounded });
+    try {
+      const result = await onUpdateRow(row.id, { amount: rounded });
+      if (result.status !== 'store_error') {
+        lastCommittedAmountRef.current = rounded;
+      }
+    } finally {
+      committingAmountRef.current = false;
+    }
   };
 
   const handleNameKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
       event.preventDefault();
-      commitName();
+      void commitName();
       event.currentTarget.blur();
     } else if (event.key === 'Escape') {
       event.preventDefault();
@@ -184,7 +212,7 @@ function PaymentRowCard({
   const handleHandleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
       event.preventDefault();
-      commitHandle();
+      void commitHandle();
       event.currentTarget.blur();
     } else if (event.key === 'Escape') {
       event.preventDefault();
@@ -198,7 +226,7 @@ function PaymentRowCard({
   const handleAmountKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
       event.preventDefault();
-      commitAmount();
+      void commitAmount();
       event.currentTarget.blur();
     } else if (event.key === 'Escape') {
       event.preventDefault();
@@ -258,7 +286,7 @@ function PaymentRowCard({
             onChange={(event) => setNameDraft(event.target.value)}
             onBlur={() => {
               nameFocusedRef.current = false;
-              commitName();
+              void commitName();
             }}
             onKeyDown={handleNameKeyDown}
             placeholder="Player name"
@@ -278,7 +306,7 @@ function PaymentRowCard({
               onChange={(event) => setHandleDraft(event.target.value)}
               onBlur={() => {
                 handleFocusedRef.current = false;
-                commitHandle();
+                void commitHandle();
               }}
               onKeyDown={handleHandleKeyDown}
               placeholder="handle"
@@ -304,7 +332,7 @@ function PaymentRowCard({
             onChange={(event) => setAmountDraft(event.target.value)}
             onBlur={() => {
               amountFocusedRef.current = false;
-              commitAmount();
+              void commitAmount();
             }}
             onKeyDown={handleAmountKeyDown}
             className="w-24 pl-6 pr-2 py-1 text-xs font-bold text-neutral-900 bg-neutral-50/70 border border-neutral-200 rounded-lg hover:border-neutral-300 focus:bg-white focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-right"
@@ -429,6 +457,7 @@ export function PaymentTrackerView({
   const instructionsFocusedRef = useRef(false);
   const lastCommittedTitleRef = useRef((summary?.title ?? '').trim());
   const lastCommittedInstructionsRef = useRef((summary?.instructions ?? '').trim());
+  const committingHeaderRef = useRef(false);
 
   useEffect(() => {
     const committedTitle = (summary?.title ?? '').trim();
@@ -506,7 +535,8 @@ export function PaymentTrackerView({
     }
   };
 
-  const commitHeaderIfChanged = () => {
+  const commitHeaderIfChanged = async () => {
+    if (committingHeaderRef.current) return;
     const nextTitle = titleDraft.trim();
     const nextInstructions = instructionsDraft.trim();
     if (
@@ -515,17 +545,24 @@ export function PaymentTrackerView({
     ) {
       return;
     }
-    lastCommittedTitleRef.current = nextTitle;
-    lastCommittedInstructionsRef.current = nextInstructions;
-    void runMutation(() =>
-      onUpdateHeader({ title: nextTitle, instructions: nextInstructions }),
-    );
+    committingHeaderRef.current = true;
+    try {
+      const result = await runMutation(() =>
+        onUpdateHeader({ title: nextTitle, instructions: nextInstructions }),
+      );
+      if (result.status !== 'store_error') {
+        lastCommittedTitleRef.current = nextTitle;
+        lastCommittedInstructionsRef.current = nextInstructions;
+      }
+    } finally {
+      committingHeaderRef.current = false;
+    }
   };
 
   const handleHeaderKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
       event.preventDefault();
-      commitHeaderIfChanged();
+      void commitHeaderIfChanged();
       event.currentTarget.blur();
     } else if (event.key === 'Escape') {
       event.preventDefault();
@@ -711,7 +748,7 @@ export function PaymentTrackerView({
                 onChange={(event) => setTitleDraft(event.target.value)}
                 onBlur={() => {
                   titleFocusedRef.current = false;
-                  commitHeaderIfChanged();
+                  void commitHeaderIfChanged();
                 }}
                 onKeyDown={handleHeaderKeyDown}
                 placeholder="💰 Summary Payments"
@@ -737,7 +774,7 @@ export function PaymentTrackerView({
                 onChange={(event) => setInstructionsDraft(event.target.value)}
                 onBlur={() => {
                   instructionsFocusedRef.current = false;
-                  commitHeaderIfChanged();
+                  void commitHeaderIfChanged();
                 }}
                 onKeyDown={handleHeaderKeyDown}
                 placeholder="Zelle details..."
@@ -826,9 +863,9 @@ export function PaymentTrackerView({
                     onTogglePaid={async (rowId) => {
                       await runMutation(() => onTogglePaid(rowId));
                     }}
-                    onUpdateRow={async (rowId, patch) => {
-                      await runMutation(() => onUpdateRow(rowId, patch));
-                    }}
+                    onUpdateRow={(rowId, patch) =>
+                      runMutation(() => onUpdateRow(rowId, patch))
+                    }
                     onRemoveRow={async (rowId) => {
                       await runMutation(() => onRemoveRow(rowId));
                     }}
@@ -873,44 +910,7 @@ export function PaymentTrackerView({
               ))}
             </div>
 
-            {fallbackOptions.length > 0 && (
-              <div data-testid="fallback-option-context" className="space-y-2.5">
-                <div className="flex items-center gap-2">
-                  <span className="w-1.5 h-4 bg-neutral-300 rounded-full" />
-                  <h4 className="text-xs font-bold text-neutral-700 uppercase tracking-wider">
-                    Fallback Option (Informational Only)
-                  </h4>
-                </div>
-                {fallbackOptions.map((option) => (
-                  <div
-                    key={option.optionIndex}
-                    className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3.5 space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-neutral-600">{option.text}</span>
-                      <span className="text-[11px] font-semibold text-neutral-500 bg-white border border-neutral-200 px-2 py-0.5 rounded-md">
-                        {option.voterCount} {option.voterCount === 1 ? 'voter' : 'voters'}
-                      </span>
-                    </div>
-                    {option.voters.length === 0 ? (
-                      <p className="text-xs text-neutral-400 italic">No voters.</p>
-                    ) : (
-                      <div className="flex flex-wrap gap-1.5">
-                        {option.voters.map((voter) => (
-                          <span
-                            key={voter.playerId}
-                            className="text-xs border px-2 py-0.5 rounded-lg inline-flex items-center gap-1 bg-white border-neutral-200 text-neutral-600"
-                          >
-                            <span className="font-medium">{voter.name}</span>
-                            {voter.username && <span className="opacity-70">@{voter.username}</span>}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+            <FallbackOptionSection fallbackOptions={fallbackOptions} headingLevel="h4" />
 
             {poll.publishedLineups && poll.publishedLineups.length > 0 && (
               <div className="space-y-2">

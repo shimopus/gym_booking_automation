@@ -107,6 +107,7 @@ export interface StoreAuthAdapter {
 
   // v2Polls
   subscribeV2Polls(callback: (polls: V2Poll[]) => void): Unsubscribe;
+  getV2Poll(pollId: string): Promise<V2Poll | null>;
   saveV2Poll(poll: V2Poll): Promise<void>;
   updateV2PollTransaction(
     pollId: string,
@@ -131,6 +132,7 @@ export interface StoreAuthAdapter {
   // Removable Legacy bridge hooks
   subscribeLegacyPolls(callback: (polls: LegacyPoll[]) => void): Unsubscribe;
   saveLegacyPoll(poll: LegacyPoll): Promise<void>;
+  deleteLegacyPoll(pollId: string): Promise<void>;
 }
 
 export interface RuntimeAdapters {

@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
 import { Loader2, Send, X } from 'lucide-react';
 import type { BuiltPollPayload } from '../domain/pollBuilder';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 
 export interface ConfirmPollModalProps {
   payload: BuiltPollPayload;
@@ -19,15 +19,7 @@ export function ConfirmPollModal({
   onConfirm,
   onCancel,
 }: ConfirmPollModalProps) {
-  useEffect(() => {
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && !isSending) {
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isSending, onCancel]);
+  useEscapeKey(onCancel, !isSending);
 
   return (
     <div

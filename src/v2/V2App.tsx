@@ -55,7 +55,7 @@ import {
 import {
   filterImportableLegacyPolls,
   importLegacyPoll,
-} from './legacyBridge/importLegacy';
+} from './legacyBridge';
 import type {
   AuthUser,
   LegacyPoll,
@@ -315,7 +315,7 @@ function V2Workspace({
   const handleUpdateStoppedPoll = useCallback(
     async (pollId: string, updater: (current: V2Poll) => V2Poll): Promise<void> => {
       await adapters.store.updateV2PollTransaction(pollId, (current) => {
-        if (!current || current.stage !== 'stopped') {
+        if (!current || current.archived || current.stage !== 'stopped') {
           return null;
         }
         return updater(current);
