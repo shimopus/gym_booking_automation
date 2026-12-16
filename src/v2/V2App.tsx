@@ -1,11 +1,28 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, LogIn, LogOut, Plus, Send, Settings, ShieldAlert } from 'lucide-react';
 import type { RuntimeAdapters } from './adapters/types';
+import { ActivePollsTab } from './components/ActivePollsTab';
 import { CreatePollTab } from './components/CreatePollTab';
+import { PollDetailModal } from './components/PollDetailModal';
 import { SettingsModal } from './components/SettingsModal';
 import { isAllowlistedUser } from './constants';
+import { projectPollVotes, type PollVoteProjection } from './domain/fcfsReplay';
 import { resolveV2Settings } from './domain/settings';
-import type { AuthUser, SharedTelegramSettings, V2AppSettings, V2Poll } from './types';
+import {
+  createVoteSyncController,
+  snapshotPollAsStopped,
+  stopAndSnapshotPoll,
+  type StopAndSnapshotPollResult,
+} from './domain/voteSync';
+import type {
+  AuthUser,
+  SharedTelegramSettings,
+  StoredRawUpdate,
+  V2AppSettings,
+  V2Poll,
+} from './types';
+
+const AUTO_REFRESH_INTERVAL_MS = 30_000;
 
 export interface V2AppProps {
   adapters: RuntimeAdapters;
@@ -25,10 +42,27 @@ function V2Workspace({
   const [activeTab, setActiveTab] = useState<MainTab>('polls');
   const [showSettings, setShowSettings] = useState(false);
   const [polls, setPolls] = useState<V2Poll[]>([]);
+  const [rawUpdatesByPoll, setRawUpdatesByPoll] = useState<Record<string, StoredRawUpdate[]>>({});
+  const [selectedPollId, setSelectedPollId] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [appSettings, setAppSettings] = useState<V2AppSettings | null>(null);
   const [telegramSettings, setTelegramSettings] = useState<SharedTelegramSettings | null>(null);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [telegramLoaded, setTelegramLoaded] = useState(false);
+
+  const syncController = useMemo(() => createVoteSyncController(adapters), [adapters]);
+  const pollsRef = useRef<V2Poll[]>(polls);
+  pollsRef.current = polls;
+  const isMountedRef = useRef(true);
+  const autoClosingPollIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const unsubPolls = adapters.store.subscribeV2Polls(setPolls);
@@ -50,7 +84,127 @@ function V2Workspace({
 
   const effectiveSettings = resolveV2Settings(appSettings);
   const areSettingsReady = settingsLoaded && telegramLoaded;
-  const activePolls = polls.filter((poll) => !poll.archived);
+  const hasBotToken = Boolean(telegramSettings?.tgBotToken?.trim());
+  const activePolls = useMemo(() => polls.filter((poll) => !poll.archived), [polls]);
+  const livePollIds = useMemo(
+    () => activePolls.filter((poll) => poll.stage === 'live').map((poll) => poll.id),
+    [activePolls],
+  );
+  const livePollIdsKey = livePollIds.join(',');
+  const hasLivePolls = livePollIds.length > 0;
+
+  // Subscribe to shared rawUpdates ONLY for Live non-archived polls; detaches automatically on Stop/Archive.
+  useEffect(() => {
+    if (!livePollIdsKey) {
+      return;
+    }
+
+    const ids = livePollIdsKey.split(',');
+    const unsubscribes = ids.map((pollId) =>
+      adapters.store.subscribeRawUpdatesForPoll(pollId, (updates) => {
+        setRawUpdatesByPoll((prev) => ({
+          ...prev,
+          [pollId]: updates,
+        }));
+      }),
+    );
+
+    return () => {
+      for (const unsub of unsubscribes) {
+        unsub();
+      }
+    };
+  }, [adapters, livePollIdsKey]);
+
+  const projectionsByPollId = useMemo<Record<string, PollVoteProjection>>(() => {
+    const map: Record<string, PollVoteProjection> = {};
+    for (const poll of polls) {
+      map[poll.id] = projectPollVotes(poll, rawUpdatesByPoll[poll.id] ?? []);
+    }
+    return map;
+  }, [polls, rawUpdatesByPoll]);
+
+  // If a Live poll's rawUpdates already contain an external poll.is_closed event, auto-freeze it.
+  useEffect(() => {
+    for (const poll of activePolls) {
+      if (poll.stage !== 'live') continue;
+      const projection = projectionsByPollId[poll.id];
+      if (!projection?.isClosedExternally) continue;
+      if (autoClosingPollIdsRef.current.has(poll.id)) continue;
+
+      autoClosingPollIdsRef.current.add(poll.id);
+      void snapshotPollAsStopped(adapters, poll).finally(() => {
+        autoClosingPollIdsRef.current.delete(poll.id);
+      });
+    }
+  }, [activePolls, adapters, projectionsByPollId]);
+
+  const handleRefreshPolls = useCallback(async () => {
+    if (!hasBotToken) return;
+    setIsRefreshing(true);
+    try {
+      const result = await syncController.syncUpdates(pollsRef.current);
+      if (!isMountedRef.current) return;
+      if (result.status === 'synced') {
+        setSyncError(null);
+      } else if (result.status === 'error') {
+        setSyncError(result.error ?? 'Failed to sync Telegram votes.');
+      }
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      setSyncError(err instanceof Error ? err.message : 'Failed to sync Telegram votes.');
+    } finally {
+      if (isMountedRef.current) {
+        setIsRefreshing(false);
+      }
+    }
+  }, [hasBotToken, syncController]);
+
+  // Sync on entering Active Polls tab when Live polls exist and bot token is ready.
+  useEffect(() => {
+    if (activeTab !== 'polls' || !telegramLoaded || !hasBotToken || !hasLivePolls) {
+      return;
+    }
+    void handleRefreshPolls();
+  }, [activeTab, telegramLoaded, hasBotToken, hasLivePolls, handleRefreshPolls]);
+
+  // Auto-sync every 30s and on tab visibility return while any poll is Live.
+  useEffect(() => {
+    if (!telegramLoaded || !hasBotToken || !hasLivePolls) {
+      return;
+    }
+
+    const intervalId = window.setInterval(() => {
+      void handleRefreshPolls();
+    }, AUTO_REFRESH_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void handleRefreshPolls();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [telegramLoaded, hasBotToken, hasLivePolls, handleRefreshPolls]);
+
+  const handleStopPoll = useCallback(
+    async (poll: V2Poll): Promise<StopAndSnapshotPollResult> => {
+      return stopAndSnapshotPoll(adapters, poll, {
+        syncController,
+        knownPolls: pollsRef.current,
+      });
+    },
+    [adapters, syncController],
+  );
+
+  const selectedPoll = useMemo(
+    () => (selectedPollId ? polls.find((poll) => poll.id === selectedPollId) ?? null : null),
+    [polls, selectedPollId],
+  );
 
   const handleSaveSettings = async (nextSettings: V2AppSettings, nextBotToken: string) => {
     await Promise.all([
@@ -135,36 +289,17 @@ function V2Workspace({
           </div>
 
           {activeTab === 'polls' ? (
-            <section className="flex-1 p-6">
-              <div className="flex items-center gap-2 mb-4">
-                <span className="w-1.5 h-4 bg-indigo-500 rounded-full" />
-                <h2 className="text-sm font-bold text-neutral-900 uppercase tracking-wider">
-                  Active Polls
-                </h2>
-              </div>
-              {activePolls.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-neutral-200 bg-neutral-50/50 p-10 text-center">
-                  <p className="text-sm font-medium text-neutral-600">No active polls yet.</p>
-                  <p className="text-xs text-neutral-400 mt-1">
-                    Switch to Create Poll to start a new weekly court poll.
-                  </p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {activePolls.map((poll) => (
-                    <div
-                      key={poll.id}
-                      className="bg-white p-4 rounded-2xl border border-neutral-200 shadow-sm"
-                    >
-                      <p className="font-semibold text-neutral-900 text-sm">{poll.question}</p>
-                      <p className="text-xs text-neutral-500 mt-1">
-                        {poll.options.length} options
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
+            <ActivePollsTab
+              polls={activePolls}
+              projectionsByPollId={projectionsByPollId}
+              isRefreshing={isRefreshing}
+              hasBotToken={hasBotToken}
+              syncError={syncError}
+              onRefresh={() => {
+                void handleRefreshPolls();
+              }}
+              onSelectPoll={(poll) => setSelectedPollId(poll.id)}
+            />
           ) : (
             <CreatePollTab
               settings={effectiveSettings}
@@ -176,6 +311,20 @@ function V2Workspace({
           )}
         </main>
       </div>
+
+      {selectedPoll && projectionsByPollId[selectedPoll.id] && (
+        <PollDetailModal
+          poll={selectedPoll}
+          projection={projectionsByPollId[selectedPoll.id]}
+          hasBotToken={hasBotToken}
+          isRefreshing={isRefreshing}
+          onRefresh={() => {
+            void handleRefreshPolls();
+          }}
+          onStopPoll={handleStopPoll}
+          onClose={() => setSelectedPollId(null)}
+        />
+      )}
 
       {showSettings &&
         (areSettingsReady ? (
