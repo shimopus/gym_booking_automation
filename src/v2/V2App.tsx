@@ -4,9 +4,17 @@ import type { RuntimeAdapters } from './adapters/types';
 import { ActivePollsTab } from './components/ActivePollsTab';
 import { CreatePollTab } from './components/CreatePollTab';
 import { PollDetailModal } from './components/PollDetailModal';
+import { RosterPreparationView } from './components/RosterPreparationView';
 import { SettingsModal } from './components/SettingsModal';
 import { isAllowlistedUser } from './constants';
 import { projectPollVotes, type PollVoteProjection } from './domain/fcfsReplay';
+import {
+  createManualPlayerRecord,
+  extractTelegramVoterCandidates,
+  planTelegramVoterReconciliation,
+  reconcileTelegramVotersToStore,
+  type CreateManualPlayerInput,
+} from './domain/playerDirectory';
 import { resolveV2Settings } from './domain/settings';
 import {
   createVoteSyncController,
@@ -16,6 +24,7 @@ import {
 } from './domain/voteSync';
 import type {
   AuthUser,
+  Player,
   SharedTelegramSettings,
   StoredRawUpdate,
   V2AppSettings,
@@ -42,6 +51,9 @@ function V2Workspace({
   const [activeTab, setActiveTab] = useState<MainTab>('polls');
   const [showSettings, setShowSettings] = useState(false);
   const [polls, setPolls] = useState<V2Poll[]>([]);
+  const [players, setPlayers] = useState<Player[]>([]);
+  const [playersLoaded, setPlayersLoaded] = useState(false);
+  const [reconcileTick, setReconcileTick] = useState(0);
   const [rawUpdatesByPoll, setRawUpdatesByPoll] = useState<Record<string, StoredRawUpdate[]>>({});
   const [selectedPollId, setSelectedPollId] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -54,8 +66,12 @@ function V2Workspace({
   const syncController = useMemo(() => createVoteSyncController(adapters), [adapters]);
   const pollsRef = useRef<V2Poll[]>(polls);
   pollsRef.current = polls;
+  const playersRef = useRef<Player[]>(players);
+  playersRef.current = players;
   const isMountedRef = useRef(true);
   const autoClosingPollIdsRef = useRef<Set<string>>(new Set());
+  const reconcilingPlayersRef = useRef(false);
+  const pendingReconcileRef = useRef(false);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -66,6 +82,10 @@ function V2Workspace({
 
   useEffect(() => {
     const unsubPolls = adapters.store.subscribeV2Polls(setPolls);
+    const unsubPlayers = adapters.store.subscribeV2Players((next) => {
+      setPlayers(next);
+      setPlayersLoaded(true);
+    });
     const unsubSettings = adapters.store.subscribeV2Settings((next) => {
       setAppSettings(next);
       setSettingsLoaded(true);
@@ -77,6 +97,7 @@ function V2Workspace({
 
     return () => {
       unsubPolls();
+      unsubPlayers();
       unsubSettings();
       unsubTelegram();
     };
@@ -123,6 +144,38 @@ function V2Workspace({
     }
     return map;
   }, [polls, rawUpdatesByPoll]);
+
+  // Auto-upsert observed Telegram voters into the Central Player Directory (`v2Players`)
+  // and automatically merge matching manual Player @handles without duplicates.
+  useEffect(() => {
+    if (!playersLoaded) {
+      return;
+    }
+    if (reconcilingPlayersRef.current) {
+      pendingReconcileRef.current = true;
+      return;
+    }
+
+    const candidates = extractTelegramVoterCandidates(polls, rawUpdatesByPoll);
+    if (candidates.length === 0) {
+      return;
+    }
+
+    const plan = planTelegramVoterReconciliation(players, candidates);
+    if (plan.upserts.length === 0 && plan.deleteIds.length === 0) {
+      return;
+    }
+
+    reconcilingPlayersRef.current = true;
+    pendingReconcileRef.current = false;
+    void reconcileTelegramVotersToStore(adapters.store, players, candidates).finally(() => {
+      reconcilingPlayersRef.current = false;
+      if (pendingReconcileRef.current && isMountedRef.current) {
+        pendingReconcileRef.current = false;
+        setReconcileTick((prev) => prev + 1);
+      }
+    });
+  }, [adapters.store, players, playersLoaded, polls, rawUpdatesByPoll, reconcileTick]);
 
   // If a Live poll's rawUpdates already contain an external poll.is_closed event, auto-freeze it.
   useEffect(() => {
@@ -199,6 +252,29 @@ function V2Workspace({
       });
     },
     [adapters, syncController],
+  );
+
+  const handleUpdateStoppedPoll = useCallback(
+    async (pollId: string, updater: (current: V2Poll) => V2Poll): Promise<void> => {
+      await adapters.store.updateV2PollTransaction(pollId, (current) => {
+        if (!current || current.stage !== 'stopped') {
+          return null;
+        }
+        return updater(current);
+      });
+    },
+    [adapters.store],
+  );
+
+  const handleCreateManualPlayer = useCallback(
+    async (input: CreateManualPlayerInput): Promise<Player> => {
+      const { player, isNew } = createManualPlayerRecord(input, playersRef.current);
+      if (isNew) {
+        await adapters.store.saveV2Player(player);
+      }
+      return player;
+    },
+    [adapters.store],
   );
 
   const selectedPoll = useMemo(
@@ -323,6 +399,14 @@ function V2Workspace({
           }}
           onStopPoll={handleStopPoll}
           onClose={() => setSelectedPollId(null)}
+          renderStoppedContent={(stoppedPoll) => (
+            <RosterPreparationView
+              poll={stoppedPoll}
+              directoryPlayers={players}
+              onUpdatePoll={(updater) => handleUpdateStoppedPoll(stoppedPoll.id, updater)}
+              onCreateManualPlayer={handleCreateManualPlayer}
+            />
+          )}
         />
       )}
 
