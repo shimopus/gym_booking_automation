@@ -46,44 +46,6 @@ export function AppShell({
 
   return (
     <div className="min-h-screen bg-neutral-50">
-      <div className="border-b border-neutral-200/80 bg-white/90 backdrop-blur-sm sticky top-0 z-40">
-        <div className="max-w-6xl mx-auto px-4 md:px-8 py-2 flex items-center justify-between gap-3">
-          <span className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
-            Version
-          </span>
-          <div
-            role="group"
-            aria-label="App version"
-            className="inline-flex items-center rounded-full bg-neutral-100 p-0.5 border border-neutral-200"
-          >
-            <button
-              type="button"
-              aria-pressed={version === 'legacy'}
-              onClick={() => handleSelectVersion('legacy')}
-              className={`px-3 py-1 text-xs rounded-full transition-all ${
-                version === 'legacy'
-                  ? 'bg-white text-indigo-600 font-semibold shadow-sm'
-                  : 'text-neutral-500 hover:text-neutral-800 font-medium'
-              }`}
-            >
-              Legacy
-            </button>
-            <button
-              type="button"
-              aria-pressed={version === 'new'}
-              onClick={() => handleSelectVersion('new')}
-              className={`px-3 py-1 text-xs rounded-full transition-all ${
-                version === 'new'
-                  ? 'bg-white text-indigo-600 font-semibold shadow-sm'
-                  : 'text-neutral-500 hover:text-neutral-800 font-medium'
-              }`}
-            >
-              New
-            </button>
-          </div>
-        </div>
-      </div>
-
       {version === 'legacy' ? (
         <Suspense fallback={<AppLoadingFallback label="Loading Legacy app..." />}>
           <LegacyAppComponent />
@@ -93,6 +55,37 @@ export function AppShell({
           {resolvedAdapters && <V2AppComponent adapters={resolvedAdapters} />}
         </Suspense>
       )}
+
+      <div
+        role="group"
+        aria-label="App version"
+        className="fixed bottom-4 right-4 z-30 inline-flex items-center gap-1 rounded-full bg-white/95 backdrop-blur-md p-1 border border-neutral-300 shadow-lg ring-1 ring-black/5"
+      >
+        <button
+          type="button"
+          aria-pressed={version === 'legacy'}
+          onClick={() => handleSelectVersion('legacy')}
+          className={`px-3.5 py-1.5 text-xs rounded-full transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 ${
+            version === 'legacy'
+              ? 'bg-indigo-600 text-white font-semibold shadow-sm'
+              : 'text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 font-medium'
+          }`}
+        >
+          Legacy
+        </button>
+        <button
+          type="button"
+          aria-pressed={version === 'new'}
+          onClick={() => handleSelectVersion('new')}
+          className={`px-3.5 py-1.5 text-xs rounded-full transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1 ${
+            version === 'new'
+              ? 'bg-emerald-600 text-white font-semibold shadow-sm'
+              : 'text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 font-medium'
+          }`}
+        >
+          New
+        </button>
+      </div>
     </div>
   );
 }
