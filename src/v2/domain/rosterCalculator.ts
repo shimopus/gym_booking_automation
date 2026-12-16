@@ -8,6 +8,7 @@ export const MIN_SELECTED_PLAYERS_PER_SESSION = 3;
 export interface RosterSessionPlayer {
   playerId: string;
   telegramUserId?: number;
+  isManual?: boolean;
   name: string;
   username?: string;
   selected: boolean;
@@ -37,6 +38,7 @@ export interface CalculatedSessionRoster {
 export interface CalculatedPlayerPayment {
   playerId: string;
   telegramUserId?: number;
+  isManual?: boolean;
   name: string;
   username?: string;
   sessionIndices: number[];
@@ -123,6 +125,7 @@ export function calculatePollRoster(poll: V2Poll): PollRosterCalculation {
     const players: RosterSessionPlayer[] = orderedEntries.map((entry) => ({
       playerId: entry.playerId,
       telegramUserId: entry.telegramUserId,
+      ...(entry.isManual ? { isManual: true } : {}),
       name: entry.name,
       username: entry.username,
       selected: !unselectedSet.has(entry.playerId),
@@ -176,6 +179,7 @@ export function calculatePollRoster(poll: V2Poll): PollRosterCalculation {
         paymentMap.set(player.playerId, {
           playerId: player.playerId,
           telegramUserId: player.telegramUserId,
+          ...(player.isManual ? { isManual: true } : {}),
           name: player.name,
           username: player.username,
           sessionIndices: [session.optionIndex],
@@ -378,13 +382,16 @@ export function addPlayerToSessionRoster(
     nextOptionVotedAt[optionIndex] = votedAt;
   }
 
+  const resolvedTelegramUserId =
+    player.telegramUserId !== undefined
+      ? player.telegramUserId
+      : existingEntry?.telegramUserId;
+
   const nextEntry: RosterPlayerEntry = {
     playerId: player.id,
-    ...(player.telegramUserId !== undefined
-      ? { telegramUserId: player.telegramUserId }
-      : existingEntry?.telegramUserId !== undefined
-        ? { telegramUserId: existingEntry.telegramUserId }
-        : {}),
+    ...(resolvedTelegramUserId !== undefined
+      ? { telegramUserId: resolvedTelegramUserId }
+      : { isManual: true }),
     name: player.name,
     ...(player.username !== undefined
       ? { username: player.username }
