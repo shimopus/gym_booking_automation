@@ -112,6 +112,12 @@ export function formatLineupHtml(
   return html;
 }
 
+export interface OrganizerMatchTarget {
+  playerId?: string;
+  telegramUserId?: number;
+  username?: string;
+}
+
 export function isOrganizerHandle(
   username: string | undefined,
   organizerHandles: readonly string[],
@@ -126,6 +132,43 @@ export function isOrganizerHandle(
     }
   }
   return false;
+}
+
+/**
+ * Returns true if the given Player matches any configured Organizer in Settings
+ * by `playerId`, real `telegramUserId`, or case-insensitive normalized `@handle`
+ * (including legacy `organizerHandles` entries).
+ */
+export function isOrganizerPlayer(
+  player: OrganizerMatchTarget,
+  settings: Pick<V2AppSettings, 'organizerHandles' | 'organizers'>,
+): boolean {
+  const organizers = settings.organizers ?? [];
+  const playerId = player.playerId?.trim();
+  const hasRealPlayerTelegramId = isRealTelegramUserId(player.telegramUserId);
+  const normalizedPlayerHandle = player.username ? normalizeHandle(player.username) : '';
+
+  for (const organizer of organizers) {
+    if (playerId && organizer.playerId.trim() === playerId) {
+      return true;
+    }
+    if (
+      hasRealPlayerTelegramId &&
+      isRealTelegramUserId(organizer.telegramUserId) &&
+      organizer.telegramUserId === player.telegramUserId
+    ) {
+      return true;
+    }
+    if (
+      normalizedPlayerHandle &&
+      organizer.username &&
+      normalizeHandle(organizer.username) === normalizedPlayerHandle
+    ) {
+      return true;
+    }
+  }
+
+  return isOrganizerHandle(normalizedPlayerHandle, settings.organizerHandles);
 }
 
 /**
@@ -144,14 +187,15 @@ export function computePaymentSummaryTotal(
 /**
  * Builds the initial Payment Summary draft state from a Roster calculation and Settings:
  * - Sorted alphabetically by Player name
- * - Auto-marks configured organizer handles (case-insensitive) as `paid: true`, everyone else `false`
- * - Preserves `hasMissingPriceWarning` and strips any non-real/manual `telegramUserId`
+ * - Auto-marks configured Organizers (by playerId, real telegramUserId, or normalized @handle,
+ *   including legacy organizerHandles) as `paid: true`, everyone else `false`
+ * - Preserves `hasMissingPriceWarning` and strips any non-real/synthetic `telegramUserId`
  */
 export function buildInitialPaymentSummaryState(
   calculation: PollRosterCalculation,
   settings: Pick<
     V2AppSettings,
-    'paymentSummaryTitle' | 'paymentInstructions' | 'organizerHandles'
+    'paymentSummaryTitle' | 'paymentInstructions' | 'organizerHandles' | 'organizers'
   >,
   customHeader?: string,
   customNote?: string,
@@ -173,7 +217,14 @@ export function buildInitialPaymentSummaryState(
       name: payment.name,
       ...(cleanHandle ? { username: cleanHandle } : {}),
       amount: payment.total,
-      paid: isOrganizerHandle(cleanHandle, settings.organizerHandles),
+      paid: isOrganizerPlayer(
+        {
+          playerId: payment.playerId,
+          ...(hasRealId ? { telegramUserId: payment.telegramUserId } : {}),
+          ...(cleanHandle ? { username: cleanHandle } : {}),
+        },
+        settings,
+      ),
     };
   });
 

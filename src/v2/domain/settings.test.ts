@@ -56,6 +56,7 @@ describe('settings domain helpers', () => {
         paymentSummaryTitle: '💰 Summary Payments',
         paymentInstructions: 'Деньги переводим по Zelle: 6692045921',
         organizerHandles: ['shimopus'],
+        organizers: [],
         defaultPollQuestion: 'Кто готов закоммититься на зал - голосуем! 🏐',
       });
       // Must return fresh copies so callers cannot mutate DEFAULT_V2_SETTINGS
@@ -88,6 +89,71 @@ describe('settings domain helpers', () => {
       });
 
       expect(resolved.activeChatId).toBe('');
+    });
+
+    it('sanitizes, deduplicates, and omits empty optional fields on structured organizers while keeping legacy organizerHandles intact', () => {
+      const resolved = resolveV2Settings({
+        organizerHandles: ['@Shimopus'],
+        organizers: [
+          {
+            playerId: ' tg_101 ',
+            name: '  Alex Organizer  ',
+            username: ' @@Alex_VB ',
+            telegramUserId: 101,
+            zelle: '  555-0100  ',
+          },
+          {
+            playerId: 'tg_101',
+            name: 'Duplicate Should Be Ignored',
+            telegramUserId: 101,
+          },
+          {
+            playerId: 'tg_202',
+            name: 'Handleless Org',
+            username: '  @@@ ',
+            telegramUserId: 202,
+            zelle: '   ',
+          },
+          {
+            playerId: 'manual_1',
+            name: 'Manual With Synthetic ID',
+            telegramUserId: 1_700_000_000_000,
+          },
+          {
+            playerId: '  ',
+            name: 'Missing ID',
+          },
+          {
+            playerId: 'manual_2',
+            name: '   ',
+          },
+        ],
+      });
+
+      expect(resolved.organizerHandles).toEqual(['shimopus']);
+      expect(resolved.organizers).toEqual([
+        {
+          playerId: 'tg_101',
+          name: 'Alex Organizer',
+          username: 'Alex_VB',
+          telegramUserId: 101,
+          zelle: '555-0100',
+        },
+        {
+          playerId: 'tg_202',
+          name: 'Handleless Org',
+          telegramUserId: 202,
+        },
+        {
+          playerId: 'manual_1',
+          name: 'Manual With Synthetic ID',
+        },
+      ]);
+
+      // Verify optional fields are truly omitted rather than set to undefined
+      expect('username' in resolved.organizers![1]).toBe(false);
+      expect('zelle' in resolved.organizers![1]).toBe(false);
+      expect('telegramUserId' in resolved.organizers![2]).toBe(false);
     });
   });
 });

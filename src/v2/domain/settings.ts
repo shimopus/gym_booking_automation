@@ -1,5 +1,7 @@
 import { DEFAULT_V2_SETTINGS, normalizeHandle } from '../constants';
-import type { SavedChat, V2AppSettings } from '../types';
+import type { OrganizerConfig, SavedChat, V2AppSettings } from '../types';
+import { stripLeadingAt } from './formatters';
+import { isRealTelegramUserId } from './telegramFormatter';
 
 export { normalizeHandle };
 
@@ -14,6 +16,36 @@ export function normalizeHandles(handles: readonly string[]): string[] {
     }
     seen.add(normalized);
     result.push(normalized);
+  }
+
+  return result;
+}
+
+export function normalizeOrganizers(
+  organizers: readonly OrganizerConfig[],
+): OrganizerConfig[] {
+  const seenPlayerIds = new Set<string>();
+  const result: OrganizerConfig[] = [];
+
+  for (const organizer of organizers) {
+    const playerId = organizer.playerId.trim();
+    const name = organizer.name.trim();
+    if (!playerId || !name || seenPlayerIds.has(playerId)) {
+      continue;
+    }
+    seenPlayerIds.add(playerId);
+
+    const username = stripLeadingAt(organizer.username);
+    const hasRealTelegramId = isRealTelegramUserId(organizer.telegramUserId);
+    const zelle = organizer.zelle?.trim();
+
+    result.push({
+      playerId,
+      name,
+      ...(username ? { username } : {}),
+      ...(hasRealTelegramId ? { telegramUserId: organizer.telegramUserId } : {}),
+      ...(zelle ? { zelle } : {}),
+    });
   }
 
   return result;
@@ -93,6 +125,11 @@ export function resolveV2Settings(
       ? normalizeHandles(stored.organizerHandles)
       : [...DEFAULT_V2_SETTINGS.organizerHandles];
 
+  const organizers =
+    stored?.organizers !== undefined
+      ? normalizeOrganizers(stored.organizers)
+      : [];
+
   const defaultPollQuestion =
     stored?.defaultPollQuestion !== undefined
       ? stored.defaultPollQuestion
@@ -106,6 +143,7 @@ export function resolveV2Settings(
     paymentSummaryTitle,
     paymentInstructions,
     organizerHandles,
+    organizers,
     defaultPollQuestion,
   };
 }
