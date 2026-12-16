@@ -15,6 +15,17 @@ export interface SavedChat {
 }
 
 /**
+ * A Player designated as an Organizer in Settings (`v2Settings/app`).
+ */
+export interface OrganizerConfig {
+  playerId: string;
+  name: string;
+  username?: string;
+  telegramUserId?: number;
+  zelle?: string;
+}
+
+/**
  * Stored in Firestore at `v2Settings/app`.
  */
 export interface V2AppSettings {
@@ -25,6 +36,7 @@ export interface V2AppSettings {
   paymentSummaryTitle: string;
   paymentInstructions: string;
   organizerHandles: string[];
+  organizers?: OrganizerConfig[];
   defaultPollQuestion: string;
 }
 

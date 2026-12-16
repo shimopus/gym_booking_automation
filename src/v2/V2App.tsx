@@ -804,6 +804,8 @@ function V2Workspace({
           <SettingsModal
             initialSettings={effectiveSettings}
             initialBotToken={telegramSettings?.tgBotToken ?? ''}
+            directoryPlayers={players}
+            onCreateManualPlayer={handleCreateManualPlayer}
             onSave={handleSaveSettings}
             onClose={() => setShowSettings(false)}
           />

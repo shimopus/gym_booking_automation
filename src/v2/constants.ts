@@ -21,6 +21,7 @@ export const DEFAULT_V2_SETTINGS: V2AppSettings = {
   paymentSummaryTitle: '💰 Summary Payments',
   paymentInstructions: 'Деньги переводим по Zelle: 6692045921',
   organizerHandles: ['shimopus'],
+  organizers: [],
   defaultPollQuestion: 'Кто готов закоммититься на зал - голосуем! 🏐',
 };
 
