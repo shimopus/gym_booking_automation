@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2, LogIn, LogOut, Plus, Send, Settings, ShieldAlert } from 'lucide-react';
 import type { RuntimeAdapters } from './adapters/types';
+import { CreatePollTab } from './components/CreatePollTab';
 import { SettingsModal } from './components/SettingsModal';
 import { isAllowlistedUser } from './constants';
 import { resolveV2Settings } from './domain/settings';
@@ -165,17 +166,13 @@ function V2Workspace({
               )}
             </section>
           ) : (
-            <section className="flex-1 p-6">
-              <div className="flex items-center gap-2 mb-4">
-                <span className="w-1.5 h-4 bg-indigo-500 rounded-full" />
-                <h2 className="text-sm font-bold text-neutral-900 uppercase tracking-wider">
-                  Create Poll
-                </h2>
-              </div>
-              <p className="text-sm text-neutral-500">
-                Structured Session builder is ready to be mounted here.
-              </p>
-            </section>
+            <CreatePollTab
+              settings={effectiveSettings}
+              botToken={telegramSettings?.tgBotToken ?? ''}
+              adapters={adapters}
+              onOpenSettings={() => setShowSettings(true)}
+              onPollCreated={() => setActiveTab('polls')}
+            />
           )}
         </main>
       </div>
