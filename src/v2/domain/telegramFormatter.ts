@@ -1,7 +1,7 @@
-import { DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE } from '../constants';
-import type { OrganizerConfig, PaymentSummaryRow, V2AppSettings } from '../types';
+import type { PaymentSummaryRow, V2AppSettings } from '../types';
 import { normalizeHandle, stripLeadingAt } from './formatters';
 import type { PollRosterCalculation } from './rosterCalculator';
+import { resolveDefaultPaymentInstructions } from './settings';
 
 export const MISSING_PRICE_WARNING_TEXT =
   '⚠️ Note: Some sessions had missing price data. Totals might be incomplete.';
@@ -188,46 +188,6 @@ export function renderPaymentInstructions(
     return fallbackInstructions;
   }
   return trimmedTemplate.replace(/\{zelle\}/g, () => trimmedZelle);
-}
-
-/**
- * Resolves the active default Collector Organizer from Settings:
- * prefers `defaultCollectorPlayerId` when it matches a configured Organizer,
- * otherwise picks the first Organizer with a non-empty `zelle` value.
- */
-export function resolveDefaultCollector(
-  settings: Pick<V2AppSettings, 'organizers' | 'defaultCollectorPlayerId'>,
-): OrganizerConfig | undefined {
-  const organizers = settings.organizers ?? [];
-  const defaultId = settings.defaultCollectorPlayerId?.trim();
-  if (defaultId) {
-    const matched = organizers.find((organizer) => organizer.playerId === defaultId);
-    if (matched) {
-      return matched;
-    }
-  }
-  return organizers.find((organizer) => Boolean(organizer.zelle?.trim()));
-}
-
-/**
- * Resolves default Payment Summary instructions from Settings using the default
- * Collector's Zelle + template, falling back gracefully to `settings.paymentInstructions`.
- */
-export function resolveDefaultPaymentInstructions(
-  settings: Pick<
-    V2AppSettings,
-    | 'paymentInstructions'
-    | 'paymentInstructionsTemplate'
-    | 'organizers'
-    | 'defaultCollectorPlayerId'
-  >,
-): string {
-  const collector = resolveDefaultCollector(settings);
-  const template =
-    settings.paymentInstructionsTemplate !== undefined
-      ? settings.paymentInstructionsTemplate
-      : DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE;
-  return renderPaymentInstructions(template, collector?.zelle, settings.paymentInstructions);
 }
 
 /**

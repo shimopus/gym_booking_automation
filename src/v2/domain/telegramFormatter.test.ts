@@ -12,6 +12,7 @@ import {
   isOrganizerPlayer,
   isRealTelegramUserId,
   parseTelegramUserIdInput,
+  renderPaymentInstructions,
 } from './telegramFormatter';
 
 describe('telegramFormatter', () => {
@@ -402,6 +403,54 @@ describe('telegramFormatter', () => {
       expect(
         isOrganizerPlayer({ playerId: 'tg_1', username: 'LEGACYORG' }, { organizerHandles: ['legacyorg'] }),
       ).toBe(true);
+    });
+  });
+
+  describe('renderPaymentInstructions', () => {
+    it('replaces {zelle} placeholders with trimmed Zelle value (phone or email)', () => {
+      expect(
+        renderPaymentInstructions(
+          'Деньги переводим по Zelle: {zelle}',
+          '  669-204-5921  ',
+          'Fallback instructions',
+        ),
+      ).toBe('Деньги переводим по Zelle: 669-204-5921');
+
+      expect(
+        renderPaymentInstructions(
+          'Zelle {zelle} (confirm {zelle})',
+          'collector@example.com',
+          'Fallback instructions',
+        ),
+      ).toBe('Zelle collector@example.com (confirm collector@example.com)');
+    });
+
+    it('falls back to fallbackInstructions when zelle is missing/blank or template is blank', () => {
+      expect(
+        renderPaymentInstructions(
+          'Деньги переводим по Zelle: {zelle}',
+          undefined,
+          'Static fallback Zelle',
+        ),
+      ).toBe('Static fallback Zelle');
+
+      expect(
+        renderPaymentInstructions(
+          'Деньги переводим по Zelle: {zelle}',
+          '   ',
+          'Static fallback Zelle',
+        ),
+      ).toBe('Static fallback Zelle');
+
+      expect(
+        renderPaymentInstructions('   ', '555-0100', 'Static fallback Zelle'),
+      ).toBe('Static fallback Zelle');
+    });
+
+    it('preserves literal $ characters in Zelle strings without regex replacement distortion', () => {
+      expect(
+        renderPaymentInstructions('Pay: {zelle}', 'pay$&team@example.com', 'Fallback'),
+      ).toBe('Pay: pay$&team@example.com');
     });
   });
 });

@@ -14,12 +14,14 @@ import {
   type PollRosterCalculation,
 } from '../domain/rosterCalculator';
 import {
+  resolveDefaultCollector,
+  resolveDefaultPaymentInstructions,
+} from '../domain/settings';
+import {
   buildInitialPaymentSummaryState,
   isRealTelegramUserId,
   MISSING_PRICE_WARNING_TEXT,
   renderPaymentInstructions,
-  resolveDefaultCollector,
-  resolveDefaultPaymentInstructions,
   type TelegramPlayerMentionInput,
 } from '../domain/telegramFormatter';
 import type { OrganizerConfig, V2AppSettings, V2Poll } from '../types';

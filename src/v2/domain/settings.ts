@@ -8,16 +8,9 @@ import { stripLeadingAt } from './formatters';
 import {
   isRealTelegramUserId,
   renderPaymentInstructions,
-  resolveDefaultCollector,
-  resolveDefaultPaymentInstructions,
 } from './telegramFormatter';
 
-export {
-  normalizeHandle,
-  renderPaymentInstructions,
-  resolveDefaultCollector,
-  resolveDefaultPaymentInstructions,
-};
+export { normalizeHandle };
 
 export function normalizeHandles(handles: readonly string[]): string[] {
   const seen = new Set<string>();
@@ -174,4 +167,44 @@ export function resolveV2Settings(
     ...(defaultCollectorPlayerId ? { defaultCollectorPlayerId } : {}),
     defaultPollQuestion,
   };
+}
+
+/**
+ * Resolves the active default Collector Organizer from Settings:
+ * prefers `defaultCollectorPlayerId` when it matches a configured Organizer,
+ * otherwise picks the first Organizer with a non-empty `zelle` value.
+ */
+export function resolveDefaultCollector(
+  settings: Pick<V2AppSettings, 'organizers' | 'defaultCollectorPlayerId'>,
+): OrganizerConfig | undefined {
+  const organizers = settings.organizers ?? [];
+  const defaultId = settings.defaultCollectorPlayerId?.trim();
+  if (defaultId) {
+    const matched = organizers.find((organizer) => organizer.playerId === defaultId);
+    if (matched) {
+      return matched;
+    }
+  }
+  return organizers.find((organizer) => Boolean(organizer.zelle?.trim()));
+}
+
+/**
+ * Resolves default Payment Summary instructions from Settings using the default
+ * Collector's Zelle + template, falling back gracefully to `settings.paymentInstructions`.
+ */
+export function resolveDefaultPaymentInstructions(
+  settings: Pick<
+    V2AppSettings,
+    | 'paymentInstructions'
+    | 'paymentInstructionsTemplate'
+    | 'organizers'
+    | 'defaultCollectorPlayerId'
+  >,
+): string {
+  const collector = resolveDefaultCollector(settings);
+  const template =
+    settings.paymentInstructionsTemplate !== undefined
+      ? settings.paymentInstructionsTemplate
+      : DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE;
+  return renderPaymentInstructions(template, collector?.zelle, settings.paymentInstructions);
 }

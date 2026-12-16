@@ -350,6 +350,58 @@ describe('playerDirectory domain', () => {
         ).toThrow(/Telegram User ID/i);
       }
     });
+
+    it('promotes an existing manual Player with matching @handle into tg_<id> (deleting manual_*) when created with a new telegramUserId', () => {
+      const existing: Player[] = [
+        {
+          id: 'manual_alice',
+          name: 'Alice Guest',
+          username: 'Alice_VB',
+          createdAt: 500,
+          updatedAt: 500,
+        },
+      ];
+
+      const result = createManualPlayerRecord(
+        { name: 'Alice', username: '@alice_vb', telegramUserId: 555 },
+        existing,
+        { now: 9500 },
+      );
+
+      expect(result).toEqual({
+        isNew: true,
+        player: {
+          id: 'tg_555',
+          telegramUserId: 555,
+          name: 'Alice',
+          username: 'alice_vb',
+          createdAt: 500,
+          updatedAt: 9500,
+        },
+        deleteIds: ['manual_alice'],
+      });
+    });
+
+    it('rejects creating a Player when @handle already belongs to a different Telegram-backed Player', () => {
+      const existing: Player[] = [
+        {
+          id: 'tg_100',
+          telegramUserId: 100,
+          name: 'Alice Telegram',
+          username: 'alice_vb',
+          createdAt: 500,
+          updatedAt: 500,
+        },
+      ];
+
+      expect(() =>
+        createManualPlayerRecord(
+          { name: 'Other Alice', username: '@ALICE_VB', telegramUserId: 555 },
+          existing,
+          { now: 9500 },
+        ),
+      ).toThrow(/alice_vb/i);
+    });
   });
 
   describe('searchPlayers', () => {
@@ -696,6 +748,47 @@ describe('playerDirectory domain', () => {
             updatedAt: 5300,
           },
           deleteIds: ['manual_other'],
+        });
+      }
+    });
+
+    it('preserves customName: true from canonical Telegram Player when merging a manual Player with an identical name', () => {
+      const manualSameName: Player = {
+        id: 'manual_sasha',
+        name: 'Sasha (Setter)',
+        createdAt: 400,
+        updatedAt: 400,
+      };
+      const tgSashaCustom: Player = {
+        id: 'tg_303',
+        telegramUserId: 303,
+        name: 'Sasha (Setter)',
+        username: 'sasha_vb',
+        customName: true,
+        createdAt: 800,
+        updatedAt: 900,
+      };
+
+      const collision = planPlayerEdit(
+        manualSameName,
+        { name: 'Sasha (Setter)', username: '@sasha_vb' },
+        [manualSameName, tgSashaCustom],
+        6000,
+      );
+
+      expect(collision.status).toBe('collision');
+      if (collision.status === 'collision') {
+        expect(collision.mergePlan).toEqual({
+          upsert: {
+            id: 'tg_303',
+            telegramUserId: 303,
+            name: 'Sasha (Setter)',
+            username: 'sasha_vb',
+            customName: true,
+            createdAt: 400,
+            updatedAt: 6000,
+          },
+          deleteIds: ['manual_sasha'],
         });
       }
     });

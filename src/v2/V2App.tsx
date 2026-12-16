@@ -37,14 +37,13 @@ import {
 import {
   applyPlayerMutationPlan,
   createManualPlayerRecord,
-  extractTelegramVoterCandidates,
+  extractTelegramVoterCandidatesFromUpdates,
   planTelegramVoterReconciliation,
   reconcileTelegramVotersToStore,
   type CreateManualPlayerInput,
   type CreateManualPlayerResult,
   type PlayerDirectoryMutationPlan,
 } from './domain/playerDirectory';
-import { isRealTelegramUserId } from './domain/telegramFormatter';
 import {
   archivePoll,
   permanentlyDeleteArchivedPoll,
@@ -68,51 +67,12 @@ import type {
   Player,
   SharedTelegramSettings,
   StoredRawUpdate,
+  TelegramUpdate,
   V2AppSettings,
   V2Poll,
 } from './types';
 
 const AUTO_REFRESH_INTERVAL_MS = 30_000;
-
-function buildVoterCandidateSignatures(
-  polls: readonly V2Poll[],
-  rawUpdatesByPoll: Readonly<Record<string, readonly StoredRawUpdate[]>>,
-): Map<number, string> {
-  const sigById = new Map<number, string>();
-
-  const sortedPolls = [...polls].sort((a, b) => a.createdAt - b.createdAt);
-  for (const poll of sortedPolls) {
-    if (!poll.rosterPlayers) continue;
-    for (const entry of Object.values(poll.rosterPlayers)) {
-      if (!isRealTelegramUserId(entry.telegramUserId)) continue;
-      sigById.set(
-        entry.telegramUserId,
-        `poll:${poll.id}:${poll.createdAt}:${entry.name}:${entry.username ?? ''}`,
-      );
-    }
-  }
-
-  const allUpdates: StoredRawUpdate[] = [];
-  for (const updates of Object.values(rawUpdatesByPoll)) {
-    for (const update of updates) {
-      if (update.poll_answer) {
-        allUpdates.push(update);
-      }
-    }
-  }
-  allUpdates.sort((a, b) => a.update_id - b.update_id);
-
-  for (const update of allUpdates) {
-    const answer = update.poll_answer;
-    if (!answer) continue;
-    sigById.set(
-      answer.user.id,
-      `update:${update.update_id}:${answer.user.first_name}:${answer.user.last_name ?? ''}:${answer.user.username ?? ''}`,
-    );
-  }
-
-  return sigById;
-}
 
 export interface V2AppProps {
   adapters: RuntimeAdapters;
@@ -158,7 +118,6 @@ function V2Workspace({
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [telegramLoaded, setTelegramLoaded] = useState(false);
 
-  const syncController = useMemo(() => createVoteSyncController(adapters), [adapters]);
   const pollsRef = useRef<V2Poll[]>(polls);
   pollsRef.current = polls;
   const playersRef = useRef<Player[]>(players);
@@ -166,8 +125,31 @@ function V2Workspace({
   const isMountedRef = useRef(true);
   const autoClosingPollIdsRef = useRef<Set<string>>(new Set());
   const reconcilingPlayersRef = useRef(false);
-  const pendingReconcileRef = useRef(false);
-  const reconciledCandidateSigRef = useRef<Map<number, string>>(new Map());
+  const seenRawUpdateIdsRef = useRef<Set<number>>(new Set());
+  const initializedRawUpdatePollsRef = useRef<Set<string>>(new Set());
+  const pendingVoterUpdatesRef = useRef<TelegramUpdate[]>([]);
+
+  const enqueueNewVoterUpdates = useCallback((updates: readonly TelegramUpdate[]) => {
+    let added = false;
+    for (const update of updates) {
+      if (!update.poll_answer) continue;
+      if (seenRawUpdateIdsRef.current.has(update.update_id)) continue;
+      seenRawUpdateIdsRef.current.add(update.update_id);
+      pendingVoterUpdatesRef.current.push(update);
+      added = true;
+    }
+    if (added && isMountedRef.current) {
+      setReconcileTick((prev) => prev + 1);
+    }
+  }, []);
+
+  const syncController = useMemo(
+    () =>
+      createVoteSyncController(adapters, {
+        onPollAnswerUpdates: enqueueNewVoterUpdates,
+      }),
+    [adapters, enqueueNewVoterUpdates],
+  );
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -177,7 +159,9 @@ function V2Workspace({
   }, []);
 
   useEffect(() => {
-    reconciledCandidateSigRef.current.clear();
+    seenRawUpdateIdsRef.current.clear();
+    initializedRawUpdatePollsRef.current.clear();
+    pendingVoterUpdatesRef.current = [];
     const unsubPolls = adapters.store.subscribeV2Polls(setPolls);
     const unsubPlayers = adapters.store.subscribeV2Players((next) => {
       setPlayers(next);
@@ -222,6 +206,9 @@ function V2Workspace({
   const hasLivePolls = livePollIds.length > 0;
 
   // Subscribe to shared rawUpdates ONLY for Live non-archived polls; detaches automatically on Stop/Archive.
+  // The first snapshot per pollId records already-persisted update_ids without re-reconciling
+  // them into v2Players (preventing reload resurrection or @handle reversion). Subsequent
+  // snapshots enqueue any newly observed poll_answer updates (e.g., synced by another tab).
   useEffect(() => {
     if (!livePollIdsKey) {
       return;
@@ -230,6 +217,16 @@ function V2Workspace({
     const ids = livePollIdsKey.split(',');
     const unsubscribes = ids.map((pollId) =>
       adapters.store.subscribeRawUpdatesForPoll(pollId, (updates) => {
+        if (!initializedRawUpdatePollsRef.current.has(pollId)) {
+          initializedRawUpdatePollsRef.current.add(pollId);
+          for (const update of updates) {
+            if (update.poll_answer) {
+              seenRawUpdateIdsRef.current.add(update.update_id);
+            }
+          }
+        } else {
+          enqueueNewVoterUpdates(updates);
+        }
         setRawUpdatesByPoll((prev) => ({
           ...prev,
           [pollId]: updates,
@@ -242,7 +239,7 @@ function V2Workspace({
         unsub();
       }
     };
-  }, [adapters, livePollIdsKey]);
+  }, [adapters, enqueueNewVoterUpdates, livePollIdsKey]);
 
   const projectionsByPollId = useMemo<Record<string, PollVoteProjection>>(() => {
     const map: Record<string, PollVoteProjection> = {};
@@ -252,63 +249,39 @@ function V2Workspace({
     return map;
   }, [polls, rawUpdatesByPoll]);
 
-  // Auto-upsert observed Telegram voters into the Central Player Directory (`v2Players`)
+  // Auto-upsert genuinely NEW Telegram poll voters into the Central Player Directory (`v2Players`)
   // and automatically merge matching manual Player @handles without duplicates.
-  // Tracks reconciled observation signatures per Telegram ID so manual edits or deletions
-  // in the Players modal are never reverted by already-processed poll snapshots/updates.
+  // Historical v2Polls snapshots and already-persisted rawUpdates from before mount are never
+  // replayed, so deleted Players stay deleted and organizer-edited @handles persist across reloads.
   useEffect(() => {
-    if (!playersLoaded) {
+    if (!playersLoaded || reconcilingPlayersRef.current) {
       return;
     }
-    if (reconcilingPlayersRef.current) {
-      pendingReconcileRef.current = true;
+    if (pendingVoterUpdatesRef.current.length === 0) {
       return;
     }
 
-    const candidates = extractTelegramVoterCandidates(polls, rawUpdatesByPoll);
+    const queuedUpdates = pendingVoterUpdatesRef.current;
+    pendingVoterUpdatesRef.current = [];
+
+    const candidates = extractTelegramVoterCandidatesFromUpdates(queuedUpdates);
     if (candidates.length === 0) {
       return;
     }
 
-    const signatures = buildVoterCandidateSignatures(polls, rawUpdatesByPoll);
-    const unseenCandidates = candidates.filter((candidate) => {
-      const nextSig = signatures.get(candidate.telegramUserId);
-      return nextSig !== reconciledCandidateSigRef.current.get(candidate.telegramUserId);
-    });
-    if (unseenCandidates.length === 0) {
-      return;
-    }
-
-    const plan = planTelegramVoterReconciliation(players, unseenCandidates);
+    const plan = planTelegramVoterReconciliation(players, candidates);
     if (plan.upserts.length === 0 && plan.deleteIds.length === 0) {
-      for (const candidate of unseenCandidates) {
-        const nextSig = signatures.get(candidate.telegramUserId);
-        if (nextSig !== undefined) {
-          reconciledCandidateSigRef.current.set(candidate.telegramUserId, nextSig);
-        }
-      }
       return;
     }
 
     reconcilingPlayersRef.current = true;
-    pendingReconcileRef.current = false;
-    void reconcileTelegramVotersToStore(adapters.store, players, unseenCandidates)
-      .then(() => {
-        for (const candidate of unseenCandidates) {
-          const nextSig = signatures.get(candidate.telegramUserId);
-          if (nextSig !== undefined) {
-            reconciledCandidateSigRef.current.set(candidate.telegramUserId, nextSig);
-          }
-        }
-      })
-      .finally(() => {
-        reconcilingPlayersRef.current = false;
-        if (pendingReconcileRef.current && isMountedRef.current) {
-          pendingReconcileRef.current = false;
-          setReconcileTick((prev) => prev + 1);
-        }
-      });
-  }, [adapters.store, players, playersLoaded, polls, rawUpdatesByPoll, reconcileTick]);
+    void reconcileTelegramVotersToStore(adapters.store, players, candidates).finally(() => {
+      reconcilingPlayersRef.current = false;
+      if (pendingVoterUpdatesRef.current.length > 0 && isMountedRef.current) {
+        setReconcileTick((prev) => prev + 1);
+      }
+    });
+  }, [adapters.store, players, playersLoaded, reconcileTick]);
 
   // If a Live poll's rawUpdates already contain an external poll.is_closed event, auto-freeze it.
   useEffect(() => {
@@ -401,11 +374,14 @@ function V2Workspace({
 
   const handleCreateManualPlayer = useCallback(
     async (input: CreateManualPlayerInput): Promise<Player> => {
-      const { player, isNew } = createManualPlayerRecord(input, playersRef.current);
-      if (isNew) {
-        await adapters.store.saveV2Player(player);
+      const result = createManualPlayerRecord(input, playersRef.current);
+      if (result.isNew) {
+        await applyPlayerMutationPlan(adapters.store, {
+          upsert: result.player,
+          deleteIds: result.deleteIds,
+        });
       }
-      return player;
+      return result.player;
     },
     [adapters.store],
   );
@@ -414,7 +390,10 @@ function V2Workspace({
     async (input: CreateManualPlayerInput): Promise<CreateManualPlayerResult> => {
       const result = createManualPlayerRecord(input, playersRef.current);
       if (result.isNew) {
-        await adapters.store.saveV2Player(result.player);
+        await applyPlayerMutationPlan(adapters.store, {
+          upsert: result.player,
+          deleteIds: result.deleteIds,
+        });
       }
       return result;
     },

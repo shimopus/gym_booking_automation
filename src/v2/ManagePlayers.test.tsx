@@ -501,4 +501,283 @@ describe('V2App — Central Player Directory Management Modal (#16)', () => {
       }),
     ]);
   });
+
+  it('keeps deleted Players deleted and organizer-edited @handles intact across full page reload while still reconciling genuinely new Telegram votes', async () => {
+    const user = userEvent.setup();
+    const historicalPoll: V2Poll = {
+      id: 'poll-hist-reload',
+      messageId: 600,
+      chatId: '-5037930746',
+      question: 'Historical Poll Before Reload',
+      options: [{ text: 'Mon 12/14 | 8PM - 10PM | VB1', courtPrice: 200, isFallback: false }],
+      createdAt: Date.UTC(2026, 11, 7, 12, 0, 0),
+      stage: 'finalized',
+      stoppedAt: Date.UTC(2026, 11, 7, 14, 0, 0),
+      finalizedAt: Date.UTC(2026, 11, 7, 15, 0, 0),
+      archived: false,
+      rosterPlayers: {
+        tg_77: {
+          playerId: 'tg_77',
+          telegramUserId: 77,
+          name: 'Deleted Voter',
+          username: 'deleted_old',
+          optionIds: [0],
+          optionVotedAt: { 0: 1 },
+        },
+        tg_88: {
+          playerId: 'tg_88',
+          telegramUserId: 88,
+          name: 'Bob Historical',
+          username: 'bob_hist',
+          optionIds: [0],
+          optionVotedAt: { 0: 2 },
+        },
+      },
+      sessionPlayerOrder: { 0: ['tg_77', 'tg_88'] },
+    };
+
+    const livePoll: V2Poll = {
+      id: 'poll-live-reload',
+      messageId: 601,
+      chatId: '-5037930746',
+      question: 'Live Poll Across Reload',
+      options: [{ text: 'Wed 12/16 | 8PM - 10PM | VB1', courtPrice: 200, isFallback: false }],
+      createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
+      stage: 'live',
+      archived: false,
+    };
+
+    const adapters = createInMemoryAdapters({
+      user: ORGANIZER,
+      telegramSettings: { tgBotToken: 'test-token', lastUpdateId: 10 },
+      v2Polls: [historicalPoll, livePoll],
+      rawUpdates: [
+        {
+          update_id: 9,
+          poll_answer: {
+            poll_id: livePoll.id,
+            user: { id: 77, first_name: 'Deleted', last_name: 'Voter', username: 'deleted_live' },
+            option_ids: [0],
+          },
+        },
+        {
+          update_id: 10,
+          poll_answer: {
+            poll_id: livePoll.id,
+            user: { id: 88, first_name: 'Bob', last_name: 'Live', username: 'bob_stale' },
+            option_ids: [0],
+          },
+        },
+      ],
+      v2Players: [
+        {
+          id: 'tg_77',
+          telegramUserId: 77,
+          name: 'Deleted Voter',
+          username: 'deleted_live',
+          createdAt: 1000,
+          updatedAt: 1000,
+        },
+        {
+          id: 'tg_88',
+          telegramUserId: 88,
+          name: 'Bob Live',
+          username: 'bob_stale',
+          createdAt: 1000,
+          updatedAt: 1000,
+        },
+      ],
+    });
+
+    // Session 1: Delete tg_77 and edit tg_88's name & @handle
+    const firstRender = render(<V2App adapters={adapters} />);
+    await user.click(screen.getByRole('button', { name: /players/i }));
+    const dialog = screen.getByRole('dialog', { name: /players/i });
+
+    // Delete tg_77
+    const deletedRow = within(dialog).getByTestId('directory-player-tg_77');
+    await user.click(within(deletedRow).getByRole('button', { name: /delete deleted voter/i }));
+    const confirmDelete = screen.getByRole('dialog', { name: /delete player/i });
+    await user.click(within(confirmDelete).getByRole('button', { name: /delete player/i }));
+    await waitFor(() => {
+      expect(readCurrentPlayers(adapters).find((p) => p.id === 'tg_77')).toBeUndefined();
+    });
+
+    // Edit tg_88's display name and @handle
+    const bobRow = within(dialog).getByTestId('directory-player-tg_88');
+    await user.click(within(bobRow).getByRole('button', { name: /edit bob live/i }));
+    const bobNameInput = within(bobRow).getByLabelText(/edit player name/i);
+    const bobHandleInput = within(bobRow).getByLabelText(/edit player handle/i);
+    await user.clear(bobNameInput);
+    await user.type(bobNameInput, 'Bob (Libero)');
+    await user.clear(bobHandleInput);
+    await user.type(bobHandleInput, '@bob_manual_edit');
+    await user.click(within(bobRow).getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => {
+      expect(readCurrentPlayers(adapters).find((p) => p.id === 'tg_88')).toMatchObject({
+        name: 'Bob (Libero)',
+        username: 'bob_manual_edit',
+        customName: true,
+      });
+    });
+
+    // Simulate a full page reload (unmount + fresh mount against the same persisted adapters)
+    firstRender.unmount();
+    render(<V2App adapters={adapters} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('poll-card-poll-live-reload')).toBeInTheDocument();
+    });
+
+    // Flush microtasks/effects and confirm deleted tg_77 did NOT resurrect and tg_88's @handle did NOT revert
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(readCurrentPlayers(adapters).find((p) => p.id === 'tg_77')).toBeUndefined();
+    expect(readCurrentPlayers(adapters).find((p) => p.id === 'tg_88')).toMatchObject({
+      id: 'tg_88',
+      telegramUserId: 88,
+      name: 'Bob (Libero)',
+      username: 'bob_manual_edit',
+      customName: true,
+    });
+
+    // Now a genuinely NEW Telegram poll vote arrives after reload:
+    // - tg_88 updates @handle to bob_fresh while preserving customName: true ('Bob (Libero)')
+    // - brand-new voter tg_99 is discovered in v2Players
+    adapters.controls.enqueueTelegramUpdate({
+      update_id: 11,
+      poll_answer: {
+        poll_id: livePoll.id,
+        user: { id: 88, first_name: 'Robert', last_name: 'Telegram', username: 'bob_fresh' },
+        option_ids: [0],
+      },
+    });
+    adapters.controls.enqueueTelegramUpdate({
+      update_id: 12,
+      poll_answer: {
+        poll_id: livePoll.id,
+        user: { id: 99, first_name: 'Cara', last_name: 'New', username: 'cara_new' },
+        option_ids: [0],
+      },
+    });
+
+    await user.click(screen.getByRole('button', { name: /refresh/i }));
+
+    await waitFor(() => {
+      const playersAfterSync = readCurrentPlayers(adapters);
+      expect(playersAfterSync.find((p) => p.id === 'tg_77')).toBeUndefined();
+      expect(playersAfterSync.find((p) => p.id === 'tg_88')).toMatchObject({
+        id: 'tg_88',
+        telegramUserId: 88,
+        name: 'Bob (Libero)',
+        username: 'bob_fresh',
+        customName: true,
+      });
+      expect(playersAfterSync.find((p) => p.id === 'tg_99')).toMatchObject({
+        id: 'tg_99',
+        telegramUserId: 99,
+        name: 'Cara New',
+        username: 'cara_new',
+      });
+    });
+  });
+
+  it('consolidates matching manual @handle into tg_<id> without duplicates when adding a Player with a new Telegram ID in Manage Players and PlayerPicker, and rejects conflicting Telegram handles', async () => {
+    const user = userEvent.setup();
+    const stoppedPoll: V2Poll = {
+      id: 'poll-dedup-picker',
+      messageId: 700,
+      chatId: '-5037930746',
+      question: 'Dedup Picker Poll',
+      options: [{ text: 'Thu 12/17 | 8PM - 10PM | VB1', courtPrice: 120, isFallback: false }],
+      createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
+      stage: 'stopped',
+      stoppedAt: Date.UTC(2026, 11, 10, 14, 0, 0),
+      archived: false,
+      rosterPlayers: {},
+      sessionPlayerOrder: { 0: [] },
+    };
+
+    const adapters = createInMemoryAdapters({
+      user: ORGANIZER,
+      telegramSettings: { tgBotToken: 'test-token', lastUpdateId: 0 },
+      v2Polls: [stoppedPoll],
+      v2Players: [
+        {
+          id: 'manual_alice',
+          name: 'Alice Guest',
+          username: 'alice_vb',
+          createdAt: 400,
+          updatedAt: 400,
+        },
+        {
+          id: 'manual_bob',
+          name: 'Bob Guest',
+          username: 'bob_vb',
+          createdAt: 450,
+          updatedAt: 450,
+        },
+      ],
+    });
+
+    render(<V2App adapters={adapters} />);
+
+    // 1. In Manage Players modal: add Alice with @alice_vb + Telegram ID 555 -> promotes manual_alice to tg_555 with zero duplicates
+    await user.click(screen.getByRole('button', { name: /players/i }));
+    const dialog = screen.getByRole('dialog', { name: /players/i });
+
+    await user.type(within(dialog).getByLabelText(/new player name/i), 'Alice Promoted');
+    await user.type(within(dialog).getByLabelText(/new player handle/i), '@ALICE_VB');
+    await user.type(within(dialog).getByLabelText(/new player telegram user id/i), '555');
+    await user.click(within(dialog).getByRole('button', { name: /add player/i }));
+
+    await waitFor(() => {
+      const players = readCurrentPlayers(adapters);
+      expect(players.find((p) => p.id === 'manual_alice')).toBeUndefined();
+      expect(players.filter((p) => p.username?.toLowerCase() === 'alice_vb')).toHaveLength(1);
+      expect(players.find((p) => p.id === 'tg_555')).toMatchObject({
+        id: 'tg_555',
+        telegramUserId: 555,
+        name: 'Alice Promoted',
+        username: 'ALICE_VB',
+        createdAt: 400,
+      });
+    });
+
+    // 2. Trying to add a different Telegram ID (999) with @alice_vb (already owned by tg_555) is rejected inline
+    await user.type(within(dialog).getByLabelText(/new player name/i), 'Impostor');
+    await user.type(within(dialog).getByLabelText(/new player handle/i), '@alice_vb');
+    await user.type(within(dialog).getByLabelText(/new player telegram user id/i), '999');
+    await user.click(within(dialog).getByRole('button', { name: /add player/i }));
+
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/alice_vb/i);
+    expect(readCurrentPlayers(adapters).find((p) => p.id === 'tg_999')).toBeUndefined();
+
+    await user.keyboard('{Escape}');
+
+    // 3. In PlayerPicker (Roster Preparation): add Bob with @bob_vb + Telegram ID 666 -> promotes manual_bob to tg_666 with zero duplicates
+    await user.click(screen.getByTestId('poll-card-poll-dedup-picker'));
+    const pollDialog = screen.getByRole('dialog');
+    const session0 = within(pollDialog).getByTestId('stopped-session-0');
+    await user.click(within(session0).getByRole('button', { name: /add player to thu 12\/17/i }));
+    const picker = within(session0).getByTestId('player-picker');
+
+    await user.type(within(picker).getByLabelText(/manual player name/i), 'Bob Promoted');
+    await user.type(within(picker).getByLabelText(/manual player handle/i), '@bob_vb');
+    await user.type(within(picker).getByLabelText(/manual player telegram user id/i), '666');
+    await user.click(within(picker).getByRole('button', { name: /add manual player/i }));
+
+    await waitFor(() => {
+      const players = readCurrentPlayers(adapters);
+      expect(players.find((p) => p.id === 'manual_bob')).toBeUndefined();
+      expect(players.filter((p) => p.username?.toLowerCase() === 'bob_vb')).toHaveLength(1);
+      expect(players.find((p) => p.id === 'tg_666')).toMatchObject({
+        id: 'tg_666',
+        telegramUserId: 666,
+        name: 'Bob Promoted',
+        username: 'bob_vb',
+        createdAt: 450,
+      });
+    });
+  });
 });
