@@ -15,6 +15,9 @@
     "moduleDetection": "force",
     "allowJs": true,
     "jsx": "react-jsx",
+    "strict": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
     "paths": {
       "@/*": [
         "./*"
@@ -22,5 +25,14 @@
     },
     "allowImportingTsExtensions": true,
     "noEmit": true
-  }
+  },
+  "include": [
+    "src/main.tsx",
+    "src/firebase.ts",
+    "src/vite-env.d.ts",
+    "src/shell/**/*",
+    "src/v2/**/*",
+    "vite.config.ts",
+    "vitest.config.ts"
+  ]
 }
