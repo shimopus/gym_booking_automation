@@ -44,7 +44,7 @@ function PreviewPlayerMention({ player }: { player: TelegramPlayerMentionInput }
     );
   }
 
-  if (isRealTelegramUserId(player.telegramUserId, player.isManual)) {
+  if (isRealTelegramUserId(player.telegramUserId)) {
     return <span className="text-indigo-600 underline decoration-indigo-300">{player.name}</span>;
   }
 

@@ -9,6 +9,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { formatCurrency } from '../domain/formatters';
+import type { CreateManualPlayerInput } from '../domain/playerDirectory';
 import {
   addPlayerToSessionRoster,
   calculatePollRoster,
@@ -29,7 +30,7 @@ export interface RosterPreparationViewProps {
   poll: V2Poll;
   directoryPlayers: readonly Player[];
   onUpdatePoll: (updater: (current: V2Poll) => V2Poll) => Promise<void>;
-  onCreateManualPlayer: (input: { name: string; username?: string }) => Promise<Player>;
+  onCreateManualPlayer: (input: CreateManualPlayerInput) => Promise<Player>;
   /** Slot for Ticket #9 (Live Lineup & Payment Previews + Publish & Finalize controls). */
   renderPublishSection?: (context: {
     poll: V2Poll;
@@ -131,7 +132,7 @@ interface SessionRosterCardProps {
   onTogglePlayerSelected: (playerId: string) => void;
   onReorderPlayer: (playerId: string, direction: 'up' | 'down') => void;
   onAddExistingPlayer: (player: PlayerPickerOption) => Promise<void>;
-  onAddManualPlayer: (input: { name: string; username?: string }) => Promise<void>;
+  onAddManualPlayer: (input: CreateManualPlayerInput) => Promise<void>;
 }
 
 function SessionRosterCard({

@@ -234,6 +234,73 @@ describe('playerDirectory domain', () => {
       expect(result.isNew).toBe(true);
       expect(result.player.id).toBe('manual_2');
       expect(result.player.username).toBeUndefined();
+      expect('username' in result.player).toBe(false);
+      expect('telegramUserId' in result.player).toBe(false);
+    });
+
+    it('stores a manual Player with a valid telegramUserId under canonical tg_<id> and reconciles cleanly with later Telegram votes', () => {
+      const created = createManualPlayerRecord(
+        { name: '  Nina Handleless ', telegramUserId: 543210 },
+        [],
+        { now: 8000 },
+      );
+
+      expect(created.isNew).toBe(true);
+      expect(created.player).toEqual({
+        id: 'tg_543210',
+        telegramUserId: 543210,
+        name: 'Nina Handleless',
+        createdAt: 8000,
+        updatedAt: 8000,
+      });
+      expect('username' in created.player).toBe(false);
+
+      // A later Telegram poll vote from user 543210 reconciles into the same tg_543210 record with zero duplicates
+      const plan = planTelegramVoterReconciliation(
+        [created.player],
+        [{ telegramUserId: 543210, name: 'Nina Telegram', username: '@nina_tg' }],
+        9000,
+      );
+      expect(plan.deleteIds).toEqual([]);
+      expect(plan.upserts).toEqual([
+        {
+          id: 'tg_543210',
+          telegramUserId: 543210,
+          name: 'Nina Telegram',
+          username: 'nina_tg',
+          createdAt: 8000,
+          updatedAt: 9000,
+        },
+      ]);
+    });
+
+    it('reuses an existing Player in v2Players when telegramUserId already exists without creating a duplicate', () => {
+      const existing: Player[] = [
+        {
+          id: 'tg_888',
+          telegramUserId: 888,
+          name: 'Existing Olga',
+          createdAt: 500,
+          updatedAt: 500,
+        },
+      ];
+
+      const result = createManualPlayerRecord(
+        { name: 'Olga Duplicate', telegramUserId: 888 },
+        existing,
+        { now: 9000 },
+      );
+
+      expect(result.isNew).toBe(false);
+      expect(result.player).toBe(existing[0]);
+    });
+
+    it('rejects invalid telegramUserId values (<= 0, non-integer, NaN, >= 1e12)', () => {
+      for (const badId of [0, -10, 12.5, Number.NaN, 1_000_000_000_000, 1_735_000_000_000]) {
+        expect(() =>
+          createManualPlayerRecord({ name: 'Bad ID', telegramUserId: badId }, []),
+        ).toThrow(/Telegram User ID/i);
+      }
     });
   });
 
@@ -241,6 +308,9 @@ describe('playerDirectory domain', () => {
     const directory: Player[] = [
       { id: 'tg_1', telegramUserId: 1, name: 'Alice Chen', username: 'achen', createdAt: 1, updatedAt: 1 },
       { id: 'tg_2', telegramUserId: 2, name: 'Bob Builder', username: 'volley_bob', createdAt: 1, updatedAt: 1 },
+      { id: 'tg_456789', telegramUserId: 456789, name: 'Dana Handleless', createdAt: 1, updatedAt: 1 },
+      { id: 'tg_456111', telegramUserId: 456111, name: 'Aaron Prefix', createdAt: 1, updatedAt: 1 },
+      { id: 'tg_99456', telegramUserId: 99456, name: 'Non-Prefix ID', createdAt: 1, updatedAt: 1 },
       { id: 'manual_1', name: 'Charlie Walkin', createdAt: 1, updatedAt: 1 },
     ];
 
@@ -249,8 +319,20 @@ describe('playerDirectory domain', () => {
       expect(searchPlayers(directory, '@VOLLEY').map((p) => p.id)).toEqual(['tg_2']);
       expect(searchPlayers(directory, 'achen').map((p) => p.id)).toEqual(['tg_1']);
       expect(
-        searchPlayers(directory, '', { excludePlayerIds: new Set(['tg_2']) }).map((p) => p.id),
+        searchPlayers(directory, '', {
+          excludePlayerIds: new Set(['tg_2', 'tg_456789', 'tg_456111', 'tg_99456']),
+        }).map((p) => p.id),
       ).toEqual(['tg_1', 'manual_1']);
+    });
+
+    it('matches exact and prefix telegramUserId queries without matching @handle-only queries', () => {
+      expect(searchPlayers(directory, '456789').map((p) => p.id)).toEqual(['tg_456789']);
+      expect(searchPlayers(directory, '456').map((p) => p.id)).toEqual([
+        'tg_456111',
+        'tg_456789',
+      ]);
+      // @-prefixed query only searches handles, not numeric IDs
+      expect(searchPlayers(directory, '@456')).toEqual([]);
     });
   });
 
