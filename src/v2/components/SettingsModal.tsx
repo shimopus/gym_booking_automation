@@ -1,0 +1,670 @@
+import { useState, type FormEvent, type KeyboardEvent } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Eye,
+  EyeOff,
+  Loader2,
+  Plus,
+  Save,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { normalizeHandle } from '../constants';
+import { normalizeHandles, reorderList } from '../domain/settings';
+import { useEscapeKey } from '../hooks/useEscapeKey';
+import type { SavedChat, V2AppSettings } from '../types';
+
+export interface SettingsModalProps {
+  initialSettings: V2AppSettings;
+  initialBotToken: string;
+  onSave: (nextSettings: V2AppSettings, nextBotToken: string) => Promise<void>;
+  onClose: () => void;
+}
+
+export function SettingsModal({
+  initialSettings,
+  initialBotToken,
+  onSave,
+  onClose,
+}: SettingsModalProps) {
+  const [botToken, setBotToken] = useState(initialBotToken);
+  const [showBotToken, setShowBotToken] = useState(false);
+
+  const [savedChats, setSavedChats] = useState<SavedChat[]>(() =>
+    initialSettings.savedChats.map((chat) => ({ ...chat })),
+  );
+  const [activeChatId, setActiveChatId] = useState(initialSettings.activeChatId);
+  const [newChatLabel, setNewChatLabel] = useState('');
+  const [newChatId, setNewChatId] = useState('');
+  const [chatError, setChatError] = useState<string | null>(null);
+
+  const [hourlyRateInput, setHourlyRateInput] = useState(
+    String(initialSettings.defaultHourlyRate),
+  );
+  const [courts, setCourts] = useState<string[]>(() => [...initialSettings.courts]);
+  const [newCourt, setNewCourt] = useState('');
+  const [courtError, setCourtError] = useState<string | null>(null);
+
+  const [paymentSummaryTitle, setPaymentSummaryTitle] = useState(
+    initialSettings.paymentSummaryTitle,
+  );
+  const [paymentInstructions, setPaymentInstructions] = useState(
+    initialSettings.paymentInstructions,
+  );
+
+  const [organizerHandles, setOrganizerHandles] = useState<string[]>(() => [
+    ...initialSettings.organizerHandles,
+  ]);
+  const [newHandle, setNewHandle] = useState('');
+  const [handleError, setHandleError] = useState<string | null>(null);
+
+  const [defaultPollQuestion, setDefaultPollQuestion] = useState(
+    initialSettings.defaultPollQuestion,
+  );
+
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  useEscapeKey(onClose, !isSaving);
+
+  const handleAddChat = () => {
+    setChatError(null);
+    const trimmedId = newChatId.trim();
+    const trimmedLabel = newChatLabel.trim();
+
+    if (!trimmedId) {
+      setChatError('Enter a Telegram chat ID (for example, -1001234567890).');
+      return;
+    }
+    if (savedChats.some((chat) => chat.id === trimmedId)) {
+      setChatError(`Chat ID ${trimmedId} is already in Saved Target Group Chats.`);
+      return;
+    }
+
+    const nextChat: SavedChat = {
+      id: trimmedId,
+      label: trimmedLabel || trimmedId,
+    };
+
+    const nextChats = [...savedChats, nextChat];
+    setSavedChats(nextChats);
+    if (!activeChatId || !nextChats.some((chat) => chat.id === activeChatId)) {
+      setActiveChatId(nextChat.id);
+    }
+    setNewChatLabel('');
+    setNewChatId('');
+  };
+
+  const handleRenameChat = (chatId: string, nextLabel: string) => {
+    setSavedChats((prev) =>
+      prev.map((chat) => (chat.id === chatId ? { ...chat, label: nextLabel } : chat)),
+    );
+  };
+
+  const handleRemoveChat = (chatId: string) => {
+    setChatError(null);
+    const remaining = savedChats.filter((chat) => chat.id !== chatId);
+    setSavedChats(remaining);
+    if (activeChatId === chatId) {
+      setActiveChatId(remaining[0]?.id ?? '');
+    }
+  };
+
+  const handleAddCourt = () => {
+    setCourtError(null);
+    const trimmed = newCourt.trim();
+    if (!trimmed) {
+      setCourtError('Enter a court name.');
+      return;
+    }
+    if (courts.some((court) => court.toLowerCase() === trimmed.toLowerCase())) {
+      setCourtError(`Court "${trimmed}" is already in the list.`);
+      return;
+    }
+    setCourts((prev) => [...prev, trimmed]);
+    setNewCourt('');
+  };
+
+  const handleMoveCourt = (index: number, direction: -1 | 1) => {
+    setCourts((prev) => reorderList(prev, index, index + direction));
+  };
+
+  const handleRemoveCourt = (index: number) => {
+    setCourtError(null);
+    setCourts((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const handleAddOrganizerHandle = () => {
+    setHandleError(null);
+    const normalized = normalizeHandle(newHandle);
+    if (!normalized) {
+      setHandleError('Enter a valid Telegram username.');
+      return;
+    }
+    if (organizerHandles.includes(normalized)) {
+      setHandleError(`@${normalized} is already in Organizer Handles.`);
+      return;
+    }
+    setOrganizerHandles((prev) => [...prev, normalized]);
+    setNewHandle('');
+  };
+
+  const handleRemoveOrganizerHandle = (handle: string) => {
+    setHandleError(null);
+    setOrganizerHandles((prev) => prev.filter((item) => item !== handle));
+  };
+
+  const handleEnterKey =
+    (action: () => void) => (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        action();
+      }
+    };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setFormError(null);
+
+    const parsedRate = Number(hourlyRateInput);
+    if (hourlyRateInput.trim() === '' || !Number.isFinite(parsedRate) || parsedRate < 0) {
+      setFormError('Default Hourly Rate must be a non-negative number.');
+      return;
+    }
+
+    const cleanedChats = savedChats.map((chat) => ({
+      id: chat.id.trim(),
+      label: chat.label.trim() || chat.id.trim(),
+    }));
+
+    const resolvedActiveChatId =
+      cleanedChats.length === 0
+        ? ''
+        : cleanedChats.some((chat) => chat.id === activeChatId)
+          ? activeChatId
+          : cleanedChats[0].id;
+
+    const nextSettings: V2AppSettings = {
+      savedChats: cleanedChats,
+      activeChatId: resolvedActiveChatId,
+      defaultHourlyRate: parsedRate,
+      courts: courts.map((court) => court.trim()).filter((court) => court.length > 0),
+      paymentSummaryTitle: paymentSummaryTitle.trim(),
+      paymentInstructions: paymentInstructions.trim(),
+      organizerHandles: normalizeHandles(organizerHandles),
+      defaultPollQuestion: defaultPollQuestion.trim(),
+    };
+
+    setIsSaving(true);
+    try {
+      await onSave(nextSettings, botToken.trim());
+      onClose();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to save settings.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="v2-settings-title"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !isSaving) {
+          onClose();
+        }
+      }}
+      className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+    >
+      <div className="bg-white rounded-2xl shadow-2xl border border-neutral-200 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-200 bg-white">
+          <div>
+            <h2 id="v2-settings-title" className="text-lg font-bold text-neutral-900">
+              Settings
+            </h2>
+            <p className="text-xs text-neutral-500 mt-0.5">
+              Manage Telegram connection, target chats, courts, pricing, and payment defaults.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={onClose}
+            aria-label="Close settings"
+            className="p-2 rounded-xl text-neutral-500 hover:bg-neutral-100 disabled:opacity-50 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form
+          noValidate
+          onSubmit={(event) => void handleSubmit(event)}
+          className="flex flex-col flex-1 min-h-0"
+        >
+          <div className="flex-1 overflow-y-auto p-6 space-y-6 bg-neutral-50/50">
+            {/* Telegram Bot Token */}
+            <section className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-4 shadow-xs">
+              <div className="flex items-center gap-2">
+                <span className="w-1.5 h-4 bg-indigo-500 rounded-full" />
+                <h3 className="text-xs font-bold text-neutral-900 uppercase tracking-wider">
+                  Telegram Connection
+                </h3>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="v2-bot-token"
+                  className="block text-sm font-medium text-neutral-700 mb-1.5"
+                >
+                  Telegram Bot Token
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="v2-bot-token"
+                    type={showBotToken ? 'text' : 'password'}
+                    value={botToken}
+                    onChange={(event) => setBotToken(event.target.value)}
+                    placeholder="123456789:ABCdefGHIjklMNOpqrsTUVwxyz"
+                    className="flex-1 px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowBotToken((prev) => !prev)}
+                    aria-label={showBotToken ? 'Hide bot token' : 'Show bot token'}
+                    className="px-3 py-2 rounded-xl border border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50 transition-colors"
+                  >
+                    {showBotToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <p className="text-xs text-neutral-500 mt-1.5">
+                  Synced with the shared Telegram bot connection so both Legacy and New stay
+                  connected to the same bot.
+                </p>
+              </div>
+            </section>
+
+            {/* Saved Target Group Chats */}
+            <section className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-4 shadow-xs">
+              <div className="flex items-center gap-2">
+                <span className="w-1.5 h-4 bg-emerald-500 rounded-full" />
+                <h3 className="text-xs font-bold text-neutral-900 uppercase tracking-wider">
+                  Saved Target Group Chats
+                </h3>
+              </div>
+
+              {savedChats.length === 0 ? (
+                <p className="text-sm text-neutral-500 bg-neutral-50 border border-dashed border-neutral-200 rounded-xl p-4 text-center">
+                  No saved chats yet. Add a Telegram group chat below.
+                </p>
+              ) : (
+                <ul aria-label="Saved target group chats" className="space-y-2.5">
+                  {savedChats.map((chat) => {
+                    const isActive = chat.id === activeChatId;
+                    const displayLabel = chat.label || chat.id;
+                    return (
+                      <li
+                        key={chat.id}
+                        className={`flex flex-col sm:flex-row sm:items-center gap-2.5 p-3 rounded-xl border transition-colors ${
+                          isActive
+                            ? 'bg-emerald-50/40 border-emerald-200'
+                            : 'bg-neutral-50/60 border-neutral-200'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                          <input
+                            type="radio"
+                            name="v2-active-chat"
+                            checked={isActive}
+                            onChange={() => setActiveChatId(chat.id)}
+                            aria-label={`Select ${displayLabel} as active chat`}
+                            className="h-4 w-4 text-indigo-600 border-neutral-300 focus:ring-indigo-500 shrink-0"
+                          />
+                          <input
+                            type="text"
+                            value={chat.label}
+                            onChange={(event) => handleRenameChat(chat.id, event.target.value)}
+                            aria-label={`Chat label for ${chat.id}`}
+                            placeholder="Chat name"
+                            className="flex-1 min-w-0 px-2.5 py-1.5 text-sm font-medium text-neutral-900 bg-white border border-neutral-200 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-2 pl-6 sm:pl-0">
+                          <span className="text-xs font-mono text-neutral-500 bg-white border border-neutral-200 px-2 py-0.5 rounded-md">
+                            {chat.id}
+                          </span>
+                          {isActive && (
+                            <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">
+                              Active
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveChat(chat.id)}
+                            aria-label={`Remove chat ${displayLabel}`}
+                            className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              <div className="pt-2 border-t border-neutral-100 space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
+                  <input
+                    type="text"
+                    value={newChatLabel}
+                    onChange={(event) => setNewChatLabel(event.target.value)}
+                    onKeyDown={handleEnterKey(handleAddChat)}
+                    aria-label="New chat label"
+                    placeholder="Chat label (e.g. Friday Group)"
+                    className="px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={newChatId}
+                    onChange={(event) => setNewChatId(event.target.value)}
+                    onKeyDown={handleEnterKey(handleAddChat)}
+                    aria-label="New chat ID"
+                    placeholder="Chat ID (e.g. -1001234567890)"
+                    className="px-3 py-2 text-sm font-mono border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddChat}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-xl hover:bg-indigo-100 transition-colors"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Chat
+                  </button>
+                </div>
+                {chatError && (
+                  <p role="alert" className="text-xs text-red-600">
+                    {chatError}
+                  </p>
+                )}
+              </div>
+            </section>
+
+            {/* Poll & Pricing Defaults */}
+            <section className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-5 shadow-xs">
+              <div className="flex items-center gap-2">
+                <span className="w-1.5 h-4 bg-indigo-500 rounded-full" />
+                <h3 className="text-xs font-bold text-neutral-900 uppercase tracking-wider">
+                  Poll &amp; Court Defaults
+                </h3>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="v2-default-poll-question"
+                  className="block text-sm font-medium text-neutral-700 mb-1.5"
+                >
+                  Default Poll Question
+                </label>
+                <input
+                  id="v2-default-poll-question"
+                  type="text"
+                  value={defaultPollQuestion}
+                  onChange={(event) => setDefaultPollQuestion(event.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="v2-default-hourly-rate"
+                  className="block text-sm font-medium text-neutral-700 mb-1.5"
+                >
+                  Default Hourly Rate ($)
+                </label>
+                <input
+                  id="v2-default-hourly-rate"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={hourlyRateInput}
+                  onChange={(event) => setHourlyRateInput(event.target.value)}
+                  className="w-full sm:w-48 px-3 py-2 text-sm font-semibold text-neutral-900 border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                />
+                <p className="text-xs text-neutral-500 mt-1.5">
+                  Used to auto-calculate initial Court Price (duration × hourly rate) for new
+                  Sessions.
+                </p>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-medium text-neutral-700">Court List</span>
+                  <span className="text-xs text-neutral-400">{courts.length} courts</span>
+                </div>
+
+                {courts.length === 0 ? (
+                  <p className="text-sm text-neutral-500 bg-neutral-50 border border-dashed border-neutral-200 rounded-xl p-3 text-center">
+                    No courts configured. Add at least one court below.
+                  </p>
+                ) : (
+                  <ul aria-label="Court list" className="space-y-1.5">
+                    {courts.map((court, index) => (
+                      <li
+                        key={`${court}-${index}`}
+                        data-court={court}
+                        className="flex items-center justify-between px-3 py-2 rounded-xl bg-neutral-50/70 border border-neutral-200"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-[11px] font-bold text-neutral-400 w-5 text-right">
+                            {index + 1}.
+                          </span>
+                          <span className="text-sm font-semibold text-neutral-800">{court}</span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={index === 0}
+                            onClick={() => handleMoveCourt(index, -1)}
+                            aria-label={`Move ${court} up`}
+                            className="p-1.5 rounded-lg text-neutral-500 hover:bg-white hover:text-indigo-600 disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-neutral-500 transition-colors"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={index === courts.length - 1}
+                            onClick={() => handleMoveCourt(index, 1)}
+                            aria-label={`Move ${court} down`}
+                            className="p-1.5 rounded-lg text-neutral-500 hover:bg-white hover:text-indigo-600 disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-neutral-500 transition-colors"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveCourt(index)}
+                            aria-label={`Remove court ${court}`}
+                            className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={newCourt}
+                    onChange={(event) => setNewCourt(event.target.value)}
+                    onKeyDown={handleEnterKey(handleAddCourt)}
+                    aria-label="New court name"
+                    placeholder="Add court (e.g. VB4)"
+                    className="flex-1 px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCourt}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-xl hover:bg-indigo-100 transition-colors"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Court
+                  </button>
+                </div>
+                {courtError && (
+                  <p role="alert" className="text-xs text-red-600">
+                    {courtError}
+                  </p>
+                )}
+              </div>
+            </section>
+
+            {/* Payment Summary Defaults & Organizer Handles */}
+            <section className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-4 shadow-xs">
+              <div className="flex items-center gap-2">
+                <span className="w-1.5 h-4 bg-indigo-500 rounded-full" />
+                <h3 className="text-xs font-bold text-neutral-900 uppercase tracking-wider">
+                  Payment Summary Defaults
+                </h3>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="v2-payment-summary-title"
+                  className="block text-sm font-medium text-neutral-700 mb-1.5"
+                >
+                  Payment Summary Title
+                </label>
+                <input
+                  id="v2-payment-summary-title"
+                  type="text"
+                  value={paymentSummaryTitle}
+                  onChange={(event) => setPaymentSummaryTitle(event.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="v2-payment-instructions"
+                  className="block text-sm font-medium text-neutral-700 mb-1.5"
+                >
+                  Payment Instructions
+                </label>
+                <textarea
+                  id="v2-payment-instructions"
+                  rows={2}
+                  value={paymentInstructions}
+                  onChange={(event) => setPaymentInstructions(event.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none resize-y"
+                />
+              </div>
+
+              <div className="space-y-2.5 pt-1">
+                <div>
+                  <span className="block text-sm font-medium text-neutral-700">
+                    Organizer Handles
+                  </span>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Automatically marked Paid (✅) when generating Payment Summaries. Matched
+                    case-insensitively with optional leading @.
+                  </p>
+                </div>
+
+                {organizerHandles.length === 0 ? (
+                  <p className="text-xs text-neutral-500 bg-neutral-50 border border-dashed border-neutral-200 rounded-xl p-3">
+                    No organizer handles configured.
+                  </p>
+                ) : (
+                  <ul aria-label="Organizer handles" className="flex flex-wrap gap-2">
+                    {organizerHandles.map((handle) => (
+                      <li
+                        key={handle}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-700"
+                      >
+                        <span>@{handle}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveOrganizerHandle(handle)}
+                          aria-label={`Remove organizer handle ${handle}`}
+                          className="p-0.5 rounded-full text-emerald-600 hover:bg-emerald-100 hover:text-red-600 transition-colors"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={newHandle}
+                    onChange={(event) => setNewHandle(event.target.value)}
+                    onKeyDown={handleEnterKey(handleAddOrganizerHandle)}
+                    aria-label="New organizer handle"
+                    placeholder="e.g. @shimopus"
+                    className="flex-1 px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddOrganizerHandle}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-xl hover:bg-indigo-100 transition-colors"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Handle
+                  </button>
+                </div>
+                {handleError && (
+                  <p role="alert" className="text-xs text-red-600">
+                    {handleError}
+                  </p>
+                )}
+              </div>
+            </section>
+          </div>
+
+          <div className="px-6 py-4 border-t border-neutral-200 bg-white space-y-3">
+            {formError && (
+              <div
+                role="alert"
+                className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-700"
+              >
+                {formError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={onClose}
+                className="px-4 py-2 text-sm font-medium text-neutral-700 bg-white border border-neutral-200 rounded-xl hover:bg-neutral-50 disabled:opacity-50 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSaving}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-indigo-600 rounded-xl hover:bg-indigo-700 disabled:opacity-60 transition-colors shadow-sm"
+              >
+                {isSaving ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Save className="w-4 h-4" />
+                )}
+                Save Settings
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

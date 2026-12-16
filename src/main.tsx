@@ -1,35 +1,32 @@
-import {StrictMode} from 'react';
-import {createRoot} from 'react-dom/client';
-import App from './App.tsx';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { AppShell } from './shell/AppShell';
 import './index.css';
 
-// Dynamic Favicon Cropping & PNG Conversion
+// Dynamic Favicon Cropping & PNG Conversion (relative path safe for GitHub Pages subpath hosting)
 const updateFavicon = () => {
   const img = new Image();
-  img.src = "/Gemini_bot_icon.jpg";
-  
+  img.src = `${import.meta.env.BASE_URL}Gemini_bot_icon.jpg`;
+
   img.onload = () => {
     const canvas = document.createElement('canvas');
-    const size = 64; // Standard favicon size
+    const size = 64;
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Create circular clip (this provides the transparency)
     ctx.beginPath();
     ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
     ctx.clip();
 
-    // Draw the image to the circular canvas
     ctx.drawImage(img, 0, 0, size, size);
 
-    // Update the link tag with a PNG data URL
-    let link = document.querySelector("link[rel~='icon']") as HTMLLinkElement;
+    let link = document.querySelector<HTMLLinkElement>("link[rel~='icon']");
     if (!link) {
       link = document.createElement('link');
       link.rel = 'icon';
-      document.getElementsByTagName('head')[0].appendChild(link);
+      document.getElementsByTagName('head')[0]?.appendChild(link);
     }
     link.href = canvas.toDataURL('image/png');
   };
@@ -37,8 +34,11 @@ const updateFavicon = () => {
 
 updateFavicon();
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+const rootEl = document.getElementById('root');
+if (rootEl) {
+  createRoot(rootEl).render(
+    <StrictMode>
+      <AppShell />
+    </StrictMode>,
+  );
+}
