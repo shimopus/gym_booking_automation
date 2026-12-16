@@ -245,7 +245,7 @@ export function PlayerPicker({
           <UserPlus className="w-3.5 h-3.5 text-indigo-500" />
           New Manual Player
         </div>
-        <div className="flex flex-col sm:flex-row gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <input
             type="text"
             value={manualName}
@@ -256,7 +256,7 @@ export function PlayerPicker({
             onKeyDown={handleManualInputKeyDown}
             aria-label="Manual Player name"
             placeholder="Player name"
-            className="flex-1 px-3 py-1.5 text-xs bg-white border border-neutral-200 rounded-lg text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
+            className="min-w-0 w-full px-3 py-1.5 text-xs bg-white border border-neutral-200 rounded-lg text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
           />
           <input
             type="text"
@@ -268,7 +268,7 @@ export function PlayerPicker({
             onKeyDown={handleManualInputKeyDown}
             aria-label="Manual Player handle"
             placeholder="@handle (optional)"
-            className="sm:w-36 px-3 py-1.5 text-xs bg-white border border-neutral-200 rounded-lg text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
+            className="min-w-0 w-full px-3 py-1.5 text-xs bg-white border border-neutral-200 rounded-lg text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
           />
           <input
             type="text"
@@ -281,25 +281,29 @@ export function PlayerPicker({
             onKeyDown={handleManualInputKeyDown}
             aria-label="Manual Player Telegram User ID"
             placeholder="Telegram ID (optional)"
-            className="sm:w-40 px-3 py-1.5 text-xs bg-white border border-neutral-200 rounded-lg text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
+            className="min-w-0 w-full px-3 py-1.5 text-xs bg-white border border-neutral-200 rounded-lg text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
           />
+        </div>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          {formError ? (
+            <p role="alert" className="text-xs text-red-600 font-medium">
+              {formError}
+            </p>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
             disabled={isSubmitting}
             onClick={() => {
               void handleManualSubmit();
             }}
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors disabled:opacity-50 shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors disabled:opacity-50 shrink-0 sm:self-end"
           >
             <Plus className="w-3.5 h-3.5" />
             {submitLabel}
           </button>
         </div>
-        {formError && (
-          <p role="alert" className="text-xs text-red-600 font-medium">
-            {formError}
-          </p>
-        )}
       </div>
     </div>
   );

@@ -308,7 +308,7 @@ export function ManagePlayersModal({
                 </h3>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-[1fr_0.85fr_0.85fr_auto] gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="text"
                   value={newName}
@@ -319,7 +319,7 @@ export function ManagePlayersModal({
                   onKeyDown={handleAddKeyDown}
                   aria-label="New Player name"
                   placeholder="Player name"
-                  className="px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  className="min-w-0 w-full px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                 />
                 <input
                   type="text"
@@ -331,7 +331,7 @@ export function ManagePlayersModal({
                   onKeyDown={handleAddKeyDown}
                   aria-label="New Player handle"
                   placeholder="@handle (optional)"
-                  className="px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  className="min-w-0 w-full px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                 />
                 <input
                   type="text"
@@ -344,8 +344,18 @@ export function ManagePlayersModal({
                   onKeyDown={handleAddKeyDown}
                   aria-label="New Player Telegram User ID"
                   placeholder="Telegram ID (optional)"
-                  className="px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  className="min-w-0 w-full px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                 />
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                {addError ? (
+                  <p role="alert" className="text-xs font-medium text-red-600">
+                    {addError}
+                  </p>
+                ) : (
+                  <span />
+                )}
                 <button
                   type="button"
                   disabled={isAdding}
@@ -362,12 +372,6 @@ export function ManagePlayersModal({
                   Add Player
                 </button>
               </div>
-
-              {addError && (
-                <p role="alert" className="text-xs font-medium text-red-600">
-                  {addError}
-                </p>
-              )}
             </section>
 
             {/* Directory Search & List */}

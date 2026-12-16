@@ -435,7 +435,7 @@ export function SettingsModal({
               )}
 
               <div className="pt-2 border-t border-neutral-100 space-y-2">
-                <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2">
                   <input
                     type="text"
                     value={newChatLabel}
@@ -443,7 +443,7 @@ export function SettingsModal({
                     onKeyDown={handleEnterKey(handleAddChat)}
                     aria-label="New chat label"
                     placeholder="Chat label (e.g. Friday Group)"
-                    className="px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                    className="min-w-0 w-full px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                   />
                   <input
                     type="text"
@@ -452,7 +452,7 @@ export function SettingsModal({
                     onKeyDown={handleEnterKey(handleAddChat)}
                     aria-label="New chat ID"
                     placeholder="Chat ID (e.g. -1001234567890)"
-                    className="px-3 py-2 text-sm font-mono border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                    className="min-w-0 w-full px-3 py-2 text-sm font-mono border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
                   />
                   <button
                     type="button"
