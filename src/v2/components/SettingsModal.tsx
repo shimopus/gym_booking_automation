@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -11,20 +11,44 @@ import {
   X,
 } from 'lucide-react';
 import { normalizeHandle } from '../constants';
-import { normalizeHandles, reorderList } from '../domain/settings';
+import { stripLeadingAt } from '../domain/formatters';
+import type { CreateManualPlayerInput } from '../domain/playerDirectory';
+import {
+  normalizeHandles,
+  normalizeOrganizers,
+  reorderList,
+} from '../domain/settings';
+import { isRealTelegramUserId } from '../domain/telegramFormatter';
 import { useEscapeKey } from '../hooks/useEscapeKey';
-import type { SavedChat, V2AppSettings } from '../types';
+import type { OrganizerConfig, Player, SavedChat, V2AppSettings } from '../types';
+import { PlayerPicker, type PlayerPickerOption } from './PlayerPicker';
 
 export interface SettingsModalProps {
   initialSettings: V2AppSettings;
   initialBotToken: string;
+  directoryPlayers: readonly Player[];
+  onCreateManualPlayer: (input: CreateManualPlayerInput) => Promise<Player>;
   onSave: (nextSettings: V2AppSettings, nextBotToken: string) => Promise<void>;
   onClose: () => void;
+}
+
+function playerToOrganizerConfig(player: PlayerPickerOption): OrganizerConfig {
+  const cleanUsername = stripLeadingAt(player.username);
+  return {
+    playerId: player.id,
+    name: player.name.trim(),
+    ...(cleanUsername ? { username: cleanUsername } : {}),
+    ...(isRealTelegramUserId(player.telegramUserId)
+      ? { telegramUserId: player.telegramUserId }
+      : {}),
+  };
 }
 
 export function SettingsModal({
   initialSettings,
   initialBotToken,
+  directoryPlayers,
+  onCreateManualPlayer,
   onSave,
   onClose,
 }: SettingsModalProps) {
@@ -53,11 +77,25 @@ export function SettingsModal({
     initialSettings.paymentInstructions,
   );
 
-  const [organizerHandles, setOrganizerHandles] = useState<string[]>(() => [
-    ...initialSettings.organizerHandles,
-  ]);
-  const [newHandle, setNewHandle] = useState('');
-  const [handleError, setHandleError] = useState<string | null>(null);
+  const [organizers, setOrganizers] = useState<OrganizerConfig[]>(() =>
+    normalizeOrganizers(initialSettings.organizers ?? []),
+  );
+  const [legacyHandles, setLegacyHandles] = useState<string[]>(() => {
+    const coveredHandles = new Set(
+      normalizeOrganizers(initialSettings.organizers ?? [])
+        .map((org) => (org.username ? normalizeHandle(org.username) : ''))
+        .filter(Boolean),
+    );
+    return normalizeHandles(initialSettings.organizerHandles).filter(
+      (handle) => !coveredHandles.has(handle),
+    );
+  });
+  const [organizerError, setOrganizerError] = useState<string | null>(null);
+
+  const selectedOrganizerIds = useMemo(
+    () => new Set(organizers.map((org) => org.playerId)),
+    [organizers],
+  );
 
   const [defaultPollQuestion, setDefaultPollQuestion] = useState(
     initialSettings.defaultPollQuestion,
@@ -135,24 +173,34 @@ export function SettingsModal({
     setCourts((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  const handleAddOrganizerHandle = () => {
-    setHandleError(null);
-    const normalized = normalizeHandle(newHandle);
-    if (!normalized) {
-      setHandleError('Enter a valid Telegram username.');
+  const handleAddOrganizerPlayer = (player: PlayerPickerOption) => {
+    setOrganizerError(null);
+    const nextOrganizer = playerToOrganizerConfig(player);
+    if (organizers.some((org) => org.playerId === nextOrganizer.playerId)) {
+      setOrganizerError(`${nextOrganizer.name} is already an Organizer.`);
       return;
     }
-    if (organizerHandles.includes(normalized)) {
-      setHandleError(`@${normalized} is already in Organizer Handles.`);
-      return;
+    setOrganizers((prev) => [...prev, nextOrganizer]);
+    if (nextOrganizer.username) {
+      const normalized = normalizeHandle(nextOrganizer.username);
+      setLegacyHandles((prev) => prev.filter((handle) => handle !== normalized));
     }
-    setOrganizerHandles((prev) => [...prev, normalized]);
-    setNewHandle('');
   };
 
-  const handleRemoveOrganizerHandle = (handle: string) => {
-    setHandleError(null);
-    setOrganizerHandles((prev) => prev.filter((item) => item !== handle));
+  const handleCreateAndAddOrganizer = async (input: CreateManualPlayerInput) => {
+    setOrganizerError(null);
+    const createdPlayer = await onCreateManualPlayer(input);
+    handleAddOrganizerPlayer(createdPlayer);
+  };
+
+  const handleRemoveOrganizer = (playerId: string) => {
+    setOrganizerError(null);
+    setOrganizers((prev) => prev.filter((org) => org.playerId !== playerId));
+  };
+
+  const handleRemoveLegacyHandle = (handle: string) => {
+    setOrganizerError(null);
+    setLegacyHandles((prev) => prev.filter((item) => item !== handle));
   };
 
   const handleEnterKey =
@@ -192,7 +240,8 @@ export function SettingsModal({
       courts: courts.map((court) => court.trim()).filter((court) => court.length > 0),
       paymentSummaryTitle: paymentSummaryTitle.trim(),
       paymentInstructions: paymentInstructions.trim(),
-      organizerHandles: normalizeHandles(organizerHandles),
+      organizerHandles: normalizeHandles(legacyHandles),
+      organizers: normalizeOrganizers(organizers),
       defaultPollQuestion: defaultPollQuestion.trim(),
     };
 
@@ -566,66 +615,94 @@ export function SettingsModal({
                 />
               </div>
 
-              <div className="space-y-2.5 pt-1">
+              <div className="space-y-3 pt-1">
                 <div>
                   <span className="block text-sm font-medium text-neutral-700">
-                    Organizer Handles
+                    Organizers
                   </span>
                   <p className="text-xs text-neutral-500 mt-0.5">
-                    Automatically marked Paid (✅) when generating Payment Summaries. Matched
-                    case-insensitively with optional leading @.
+                    Selected Players are automatically marked Paid (✅) when generating Payment
+                    Summaries (matched by Player, Telegram User ID, or @handle).
                   </p>
                 </div>
 
-                {organizerHandles.length === 0 ? (
+                {organizers.length === 0 && legacyHandles.length === 0 ? (
                   <p className="text-xs text-neutral-500 bg-neutral-50 border border-dashed border-neutral-200 rounded-xl p-3">
-                    No organizer handles configured.
+                    No Organizers configured yet. Pick a Player from the Central Player Directory or
+                    create one below.
                   </p>
                 ) : (
-                  <ul aria-label="Organizer handles" className="flex flex-wrap gap-2">
-                    {organizerHandles.map((handle) => (
+                  <ul aria-label="Organizers" className="space-y-2">
+                    {organizers.map((organizer) => (
                       <li
-                        key={handle}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-700"
+                        key={organizer.playerId}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-50/50 border border-emerald-200"
                       >
-                        <span>@{handle}</span>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                          <span className="text-sm font-semibold text-neutral-900">
+                            {organizer.name}
+                          </span>
+                          {organizer.username && (
+                            <span className="text-xs font-medium text-emerald-700">
+                              @{organizer.username}
+                            </span>
+                          )}
+                          {isRealTelegramUserId(organizer.telegramUserId) && (
+                            <span className="text-xs font-mono text-neutral-500">
+                              ID: {organizer.telegramUserId}
+                            </span>
+                          )}
+                        </div>
                         <button
                           type="button"
-                          onClick={() => handleRemoveOrganizerHandle(handle)}
-                          aria-label={`Remove organizer handle ${handle}`}
-                          className="p-0.5 rounded-full text-emerald-600 hover:bg-emerald-100 hover:text-red-600 transition-colors"
+                          onClick={() => handleRemoveOrganizer(organizer.playerId)}
+                          aria-label={`Remove organizer ${organizer.name}`}
+                          className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0"
                         >
-                          <X className="w-3 h-3" />
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                    {legacyHandles.map((handle) => (
+                      <li
+                        key={`legacy-${handle}`}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50/50 border border-amber-200"
+                      >
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <span className="text-sm font-semibold text-neutral-900">
+                            @{handle}
+                          </span>
+                          <span className="text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">
+                            Legacy handle
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveLegacyHandle(handle)}
+                          aria-label={`Remove organizer @${handle}`}
+                          className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </li>
                     ))}
                   </ul>
                 )}
 
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    value={newHandle}
-                    onChange={(event) => setNewHandle(event.target.value)}
-                    onKeyDown={handleEnterKey(handleAddOrganizerHandle)}
-                    aria-label="New organizer handle"
-                    placeholder="e.g. @shimopus"
-                    className="flex-1 px-3 py-2 text-sm border border-neutral-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddOrganizerHandle}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-xl hover:bg-indigo-100 transition-colors"
-                  >
-                    <Plus className="w-4 h-4" />
-                    Add Handle
-                  </button>
-                </div>
-                {handleError && (
+                {organizerError && (
                   <p role="alert" className="text-xs text-red-600">
-                    {handleError}
+                    {organizerError}
                   </p>
                 )}
+
+                <PlayerPicker
+                  directoryPlayers={directoryPlayers}
+                  excludePlayerIds={selectedOrganizerIds}
+                  onSelectPlayer={handleAddOrganizerPlayer}
+                  onCreateManualPlayer={handleCreateAndAddOrganizer}
+                  searchPlaceholder="Search Players by name, @handle, or Telegram ID..."
+                  submitLabel="Add Organizer"
+                />
               </div>
             </section>
           </div>
