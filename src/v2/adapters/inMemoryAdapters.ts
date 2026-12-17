@@ -56,12 +56,26 @@ export interface SentTelegramPollRecord {
   isClosed: boolean;
 }
 
+export type InMemorySubscriptionStream =
+  | 'auth'
+  | 'v2Settings'
+  | 'telegramSettings'
+  | 'v2Polls'
+  | 'v2Players'
+  | 'rawUpdates'
+  | 'legacyPolls';
+
 export interface InMemoryAdapterControls {
   setAuthUser(user: AuthUser | null): void;
   setNextSignInUser(user: AuthUser): void;
   getProtectedSubscriptionCount(): number;
   getTotalProtectedSubscriptionAttempts(): number;
   failNextRawUpdatesWrite(error: Error): void;
+  emitSubscriptionError(
+    stream: InMemorySubscriptionStream,
+    error: Error,
+    pollId?: string,
+  ): void;
   enqueueTelegramUpdate(update: TelegramUpdate): void;
   deleteTelegramMessage(chatId: string, messageId: number): void;
   failNextTelegramCall(
@@ -127,13 +141,18 @@ export function createInMemoryAdapters(
     legacyPollsMap.set(poll.id, deepClone(poll));
   }
 
-  const authSubscribers = new Set<(user: AuthUser | null) => void>();
-  const settingsSubscribers = new Set<(settings: V2AppSettings | null) => void>();
-  const telegramSettingsSubscribers = new Set<(settings: SharedTelegramSettings) => void>();
-  const pollsSubscribers = new Set<(polls: V2Poll[]) => void>();
-  const playersSubscribers = new Set<(players: Player[]) => void>();
-  const rawUpdatesSubscribers = new Map<string, Set<(updates: StoredRawUpdate[]) => void>>();
-  const legacyPollsSubscribers = new Set<(polls: LegacyPoll[]) => void>();
+  interface SubscriptionEntry<T> {
+    callback: (value: T) => void;
+    onError?: (error: Error) => void;
+  }
+
+  const authSubscribers = new Set<SubscriptionEntry<AuthUser | null>>();
+  const settingsSubscribers = new Set<SubscriptionEntry<V2AppSettings | null>>();
+  const telegramSettingsSubscribers = new Set<SubscriptionEntry<SharedTelegramSettings>>();
+  const pollsSubscribers = new Set<SubscriptionEntry<V2Poll[]>>();
+  const playersSubscribers = new Set<SubscriptionEntry<Player[]>>();
+  const rawUpdatesSubscribers = new Map<string, Set<SubscriptionEntry<StoredRawUpdate[]>>>();
+  const legacyPollsSubscribers = new Set<SubscriptionEntry<LegacyPoll[]>>();
 
   let activeProtectedSubscriptions = 0;
   let totalProtectedSubscriptionAttempts = 0;
@@ -183,33 +202,33 @@ export function createInMemoryAdapters(
       .sort((a, b) => b.createdAt - a.createdAt);
 
   const notifyAuth = () => {
-    for (const cb of authSubscribers) cb(currentUser ? deepClone(currentUser) : null);
+    for (const entry of authSubscribers) entry.callback(currentUser ? deepClone(currentUser) : null);
   };
   const notifySettings = () => {
-    for (const cb of settingsSubscribers) cb(v2Settings ? deepClone(v2Settings) : null);
+    for (const entry of settingsSubscribers) entry.callback(v2Settings ? deepClone(v2Settings) : null);
   };
   const notifyTelegramSettings = () => {
-    for (const cb of telegramSettingsSubscribers) cb(deepClone(telegramSettings));
+    for (const entry of telegramSettingsSubscribers) entry.callback(deepClone(telegramSettings));
   };
   const notifyPolls = () => {
     const snapshot = getSortedPolls();
-    for (const cb of pollsSubscribers) cb(deepClone(snapshot));
+    for (const entry of pollsSubscribers) entry.callback(deepClone(snapshot));
   };
   const notifyPlayers = () => {
     const snapshot = getSortedPlayers();
-    for (const cb of playersSubscribers) cb(deepClone(snapshot));
+    for (const entry of playersSubscribers) entry.callback(deepClone(snapshot));
   };
   const notifyRawUpdatesForPolls = (pollIds: Set<string>) => {
     for (const pollId of pollIds) {
       const subscribers = rawUpdatesSubscribers.get(pollId);
       if (!subscribers) continue;
       const snapshot = getSortedRawUpdatesForPoll(pollId);
-      for (const cb of subscribers) cb(deepClone(snapshot));
+      for (const entry of subscribers) entry.callback(deepClone(snapshot));
     }
   };
   const notifyLegacyPolls = () => {
     const snapshot = getSortedLegacyPolls();
-    for (const cb of legacyPollsSubscribers) cb(deepClone(snapshot));
+    for (const entry of legacyPollsSubscribers) entry.callback(deepClone(snapshot));
   };
 
   // In-memory Telegram state
@@ -382,11 +401,15 @@ export function createInMemoryAdapters(
   };
 
   const store: StoreAuthAdapter = {
-    subscribeAuth(callback: (user: AuthUser | null) => void): Unsubscribe {
-      authSubscribers.add(callback);
+    subscribeAuth(
+      callback: (user: AuthUser | null) => void,
+      onError?: (error: Error) => void,
+    ): Unsubscribe {
+      const entry = { callback, onError };
+      authSubscribers.add(entry);
       callback(currentUser ? deepClone(currentUser) : null);
       return () => {
-        authSubscribers.delete(callback);
+        authSubscribers.delete(entry);
       };
     },
 
@@ -401,11 +424,15 @@ export function createInMemoryAdapters(
       notifyAuth();
     },
 
-    subscribeV2Settings(callback: (settings: V2AppSettings | null) => void): Unsubscribe {
-      settingsSubscribers.add(callback);
+    subscribeV2Settings(
+      callback: (settings: V2AppSettings | null) => void,
+      onError?: (error: Error) => void,
+    ): Unsubscribe {
+      const entry = { callback, onError };
+      settingsSubscribers.add(entry);
       callback(v2Settings ? deepClone(v2Settings) : null);
       return trackProtectedSubscription(() => {
-        settingsSubscribers.delete(callback);
+        settingsSubscribers.delete(entry);
       });
     },
 
@@ -416,11 +443,13 @@ export function createInMemoryAdapters(
 
     subscribeTelegramSettings(
       callback: (settings: SharedTelegramSettings) => void,
+      onError?: (error: Error) => void,
     ): Unsubscribe {
-      telegramSettingsSubscribers.add(callback);
+      const entry = { callback, onError };
+      telegramSettingsSubscribers.add(entry);
       callback(deepClone(telegramSettings));
       return trackProtectedSubscription(() => {
-        telegramSettingsSubscribers.delete(callback);
+        telegramSettingsSubscribers.delete(entry);
       });
     },
 
@@ -445,11 +474,15 @@ export function createInMemoryAdapters(
       });
     },
 
-    subscribeV2Polls(callback: (polls: V2Poll[]) => void): Unsubscribe {
-      pollsSubscribers.add(callback);
+    subscribeV2Polls(
+      callback: (polls: V2Poll[]) => void,
+      onError?: (error: Error) => void,
+    ): Unsubscribe {
+      const entry = { callback, onError };
+      pollsSubscribers.add(entry);
       callback(getSortedPolls());
       return trackProtectedSubscription(() => {
-        pollsSubscribers.delete(callback);
+        pollsSubscribers.delete(entry);
       });
     },
 
@@ -482,11 +515,15 @@ export function createInMemoryAdapters(
       notifyPolls();
     },
 
-    subscribeV2Players(callback: (players: Player[]) => void): Unsubscribe {
-      playersSubscribers.add(callback);
+    subscribeV2Players(
+      callback: (players: Player[]) => void,
+      onError?: (error: Error) => void,
+    ): Unsubscribe {
+      const entry = { callback, onError };
+      playersSubscribers.add(entry);
       callback(getSortedPlayers());
       return trackProtectedSubscription(() => {
-        playersSubscribers.delete(callback);
+        playersSubscribers.delete(entry);
       });
     },
 
@@ -503,17 +540,19 @@ export function createInMemoryAdapters(
     subscribeRawUpdatesForPoll(
       pollId: string,
       callback: (updates: StoredRawUpdate[]) => void,
+      onError?: (error: Error) => void,
     ): Unsubscribe {
       let set = rawUpdatesSubscribers.get(pollId);
       if (!set) {
         set = new Set();
         rawUpdatesSubscribers.set(pollId, set);
       }
-      set.add(callback);
+      const entry = { callback, onError };
+      set.add(entry);
       callback(getSortedRawUpdatesForPoll(pollId));
       return trackProtectedSubscription(() => {
         const currentSet = rawUpdatesSubscribers.get(pollId);
-        currentSet?.delete(callback);
+        currentSet?.delete(entry);
         if (currentSet && currentSet.size === 0) {
           rawUpdatesSubscribers.delete(pollId);
         }
@@ -556,11 +595,15 @@ export function createInMemoryAdapters(
       return deleted;
     },
 
-    subscribeLegacyPolls(callback: (polls: LegacyPoll[]) => void): Unsubscribe {
-      legacyPollsSubscribers.add(callback);
+    subscribeLegacyPolls(
+      callback: (polls: LegacyPoll[]) => void,
+      onError?: (error: Error) => void,
+    ): Unsubscribe {
+      const entry = { callback, onError };
+      legacyPollsSubscribers.add(entry);
       callback(getSortedLegacyPolls());
       return trackProtectedSubscription(() => {
-        legacyPollsSubscribers.delete(callback);
+        legacyPollsSubscribers.delete(entry);
       });
     },
 
@@ -592,6 +635,36 @@ export function createInMemoryAdapters(
     },
     failNextRawUpdatesWrite(error: Error) {
       pendingRawUpdatesWriteError = error;
+    },
+    emitSubscriptionError(
+      stream: InMemorySubscriptionStream,
+      error: Error,
+      pollId?: string,
+    ) {
+      if (stream === 'auth') {
+        for (const entry of Array.from(authSubscribers)) entry.onError?.(error);
+      } else if (stream === 'v2Settings') {
+        for (const entry of Array.from(settingsSubscribers)) entry.onError?.(error);
+      } else if (stream === 'telegramSettings') {
+        for (const entry of Array.from(telegramSettingsSubscribers)) entry.onError?.(error);
+      } else if (stream === 'v2Polls') {
+        for (const entry of Array.from(pollsSubscribers)) entry.onError?.(error);
+      } else if (stream === 'v2Players') {
+        for (const entry of Array.from(playersSubscribers)) entry.onError?.(error);
+      } else if (stream === 'rawUpdates') {
+        if (pollId !== undefined) {
+          const set = rawUpdatesSubscribers.get(pollId);
+          if (set) {
+            for (const entry of Array.from(set)) entry.onError?.(error);
+          }
+        } else {
+          for (const set of Array.from(rawUpdatesSubscribers.values())) {
+            for (const entry of Array.from(set)) entry.onError?.(error);
+          }
+        }
+      } else if (stream === 'legacyPolls') {
+        for (const entry of Array.from(legacyPollsSubscribers)) entry.onError?.(error);
+      }
     },
     enqueueTelegramUpdate(update: TelegramUpdate) {
       telegramUpdateQueue.push(deepClone(update));

@@ -33,6 +33,7 @@ export function PollStageBadge({ stage }: { stage: PollStage }) {
 export interface ActivePollsTabProps {
   polls: V2Poll[];
   projectionsByPollId: Record<string, PollVoteProjection>;
+  isLoading?: boolean;
   isRefreshing: boolean;
   hasBotToken: boolean;
   syncError: string | null;
@@ -49,6 +50,7 @@ export interface ActivePollsTabProps {
 export function ActivePollsTab({
   polls,
   projectionsByPollId,
+  isLoading = false,
   isRefreshing,
   hasBotToken,
   syncError,
@@ -115,7 +117,19 @@ export function ActivePollsTab({
           </div>
         )}
 
-        {polls.length === 0 ? (
+        {isLoading && polls.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-neutral-200 bg-neutral-50/50 p-12 text-center space-y-3">
+            <div className="mx-auto w-14 h-14 rounded-full bg-white border border-neutral-200 flex items-center justify-center text-indigo-600 shadow-xs">
+              <Loader2 className="w-6 h-6 animate-spin" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-neutral-700">Loading polls...</p>
+              <p className="text-xs text-neutral-500 mt-1">
+                Fetching latest poll data from Firestore.
+              </p>
+            </div>
+          </div>
+        ) : polls.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-neutral-200 bg-neutral-50/50 p-12 text-center space-y-3">
             <div className="mx-auto w-14 h-14 rounded-full bg-white border border-neutral-200 flex items-center justify-center text-neutral-300 shadow-xs">
               <Send className="w-6 h-6" />
