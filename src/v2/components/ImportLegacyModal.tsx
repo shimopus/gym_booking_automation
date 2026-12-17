@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CalendarDays, Download, Loader2, X } from 'lucide-react';
 import { formatCurrency } from '../domain/formatters';
 import { useEscapeKey } from '../hooks/useEscapeKey';
@@ -24,9 +24,23 @@ export function ImportLegacyModal({
   const [targetChatId, setTargetChatId] = useState(defaultChatId);
   const [importingPollId, setImportingPollId] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const hasEditedChatIdRef = useRef(false);
 
   const isImporting = importingPollId !== null;
   const trimmedChatId = targetChatId.trim();
+
+  useEffect(() => {
+    if (!hasEditedChatIdRef.current) {
+      setTargetChatId(defaultChatId);
+      setImportError(null);
+    }
+  }, [defaultChatId]);
+
+  const updateTargetChatId = (nextValue: string) => {
+    hasEditedChatIdRef.current = true;
+    setTargetChatId(nextValue);
+    setImportError(null);
+  };
 
   useEffect(() => {
     if (legacyPolls.length === 0) {
@@ -110,7 +124,7 @@ export function ImportLegacyModal({
               type="text"
               value={targetChatId}
               disabled={isImporting}
-              onChange={(event) => setTargetChatId(event.target.value)}
+              onChange={(event) => updateTargetChatId(event.target.value)}
               placeholder="e.g. -1001234567890"
               className="w-full rounded-xl border border-neutral-200 bg-white px-3.5 py-2 text-sm text-neutral-900 font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-400 disabled:opacity-60"
             />
@@ -125,7 +139,7 @@ export function ImportLegacyModal({
                       key={chat.id}
                       type="button"
                       disabled={isImporting}
-                      onClick={() => setTargetChatId(chat.id)}
+                      onClick={() => updateTargetChatId(chat.id)}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
                         isSelected
                           ? 'bg-indigo-50 border-indigo-200 text-indigo-700'

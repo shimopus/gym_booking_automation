@@ -11,10 +11,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  planPlayerAdd,
   planPlayerEdit,
   searchPlayers,
   type CreateManualPlayerInput,
   type CreateManualPlayerResult,
+  type EditPlayerInput,
   type PlayerDirectoryMutationPlan,
   type PlayerEditCollision,
 } from '../domain/playerDirectory';
@@ -34,11 +36,20 @@ export interface ManagePlayersModalProps {
   onClose: () => void;
 }
 
-interface PendingMergeState {
-  target: Player;
-  collisions: PlayerEditCollision[];
-  mergePlan: PlayerDirectoryMutationPlan;
-}
+type PendingMergeState =
+  | {
+      mode: 'edit';
+      target: Player;
+      input: EditPlayerInput;
+      collisions: PlayerEditCollision[];
+      mergePlan: PlayerDirectoryMutationPlan;
+    }
+  | {
+      mode: 'add';
+      input: CreateManualPlayerInput;
+      collisions: PlayerEditCollision[];
+      mergePlan: PlayerDirectoryMutationPlan;
+    };
 
 function formatCollisionReasons(reasons: PlayerEditCollision['reasons']): string {
   const labels = reasons.map((reason) =>
@@ -105,14 +116,42 @@ export function ManagePlayersModal({
     }
 
     const trimmedHandle = newHandle.trim();
+    const addInput: CreateManualPlayerInput = {
+      name: trimmedName,
+      ...(trimmedHandle ? { username: trimmedHandle } : {}),
+      ...(parsedId.value !== undefined ? { telegramUserId: parsedId.value } : {}),
+    };
+
     setAddError(null);
+    let addPlan;
+    try {
+      addPlan = planPlayerAdd(addInput, players);
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : 'Invalid Player details.');
+      return;
+    }
+
+    if (addPlan.status === 'existing') {
+      setAddError(
+        `A matching Player already exists in the directory: ${addPlan.player.name}.`,
+      );
+      return;
+    }
+
+    if (addPlan.status === 'collision') {
+      setMergeError(null);
+      setPendingMerge({
+        mode: 'add',
+        input: addInput,
+        collisions: addPlan.collisions,
+        mergePlan: addPlan.mergePlan,
+      });
+      return;
+    }
+
     setIsAdding(true);
     try {
-      const result = await onCreatePlayer({
-        name: trimmedName,
-        ...(trimmedHandle ? { username: trimmedHandle } : {}),
-        ...(parsedId.value !== undefined ? { telegramUserId: parsedId.value } : {}),
-      });
+      const result = await onCreatePlayer(addInput);
       if (!result.isNew) {
         setAddError(
           `A matching Player already exists in the directory: ${result.player.name}.`,
@@ -173,17 +212,14 @@ export function ManagePlayersModal({
     }
 
     setEditError(null);
+    const editInput: EditPlayerInput = {
+      name: trimmedName,
+      username: editHandle,
+      ...(nextTelegramUserId !== undefined ? { telegramUserId: nextTelegramUserId } : {}),
+    };
     let editResult;
     try {
-      editResult = planPlayerEdit(
-        target,
-        {
-          name: trimmedName,
-          username: editHandle,
-          ...(nextTelegramUserId !== undefined ? { telegramUserId: nextTelegramUserId } : {}),
-        },
-        players,
-      );
+      editResult = planPlayerEdit(target, editInput, players);
     } catch (err) {
       setEditError(err instanceof Error ? err.message : 'Invalid Player details.');
       return;
@@ -197,7 +233,9 @@ export function ManagePlayersModal({
     if (editResult.status === 'collision') {
       setMergeError(null);
       setPendingMerge({
+        mode: 'edit',
         target,
+        input: editInput,
         collisions: editResult.collisions,
         mergePlan: editResult.mergePlan,
       });
@@ -232,9 +270,39 @@ export function ManagePlayersModal({
     setMergeError(null);
     setIsConfirmingMerge(true);
     try {
-      await onApplyMutation(pendingMerge.mergePlan);
-      setPendingMerge(null);
-      setEditingPlayerId(null);
+      if (pendingMerge.mode === 'edit') {
+        const latestTarget = players.find((p) => p.id === pendingMerge.target.id);
+        if (!latestTarget) {
+          throw new Error(
+            'This Player was removed or updated while confirming. Cancel and review the directory.',
+          );
+        }
+        const recomputed = planPlayerEdit(latestTarget, pendingMerge.input, players);
+        if (recomputed.status === 'unchanged') {
+          setPendingMerge(null);
+          setEditingPlayerId(null);
+          return;
+        }
+        const latestPlan =
+          recomputed.status === 'collision' ? recomputed.mergePlan : recomputed.plan;
+        await onApplyMutation(latestPlan);
+        setPendingMerge(null);
+        setEditingPlayerId(null);
+      } else {
+        const recomputed = planPlayerAdd(pendingMerge.input, players);
+        if (recomputed.status === 'existing') {
+          throw new Error(
+            `A matching Player already exists in the directory: ${recomputed.player.name}.`,
+          );
+        }
+        const latestPlan =
+          recomputed.status === 'collision' ? recomputed.mergePlan : recomputed.plan;
+        await onApplyMutation(latestPlan);
+        setPendingMerge(null);
+        setNewName('');
+        setNewHandle('');
+        setNewTelegramId('');
+      }
     } catch (err) {
       setMergeError(err instanceof Error ? err.message : 'Failed to merge Players.');
     } finally {

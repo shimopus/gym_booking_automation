@@ -3,7 +3,7 @@ import {
   DEFAULT_V2_SETTINGS,
   normalizeHandle,
 } from '../constants';
-import type { OrganizerConfig, SavedChat, V2AppSettings } from '../types';
+import type { OrganizerConfig, Player, SavedChat, V2AppSettings } from '../types';
 import { stripLeadingAt } from './formatters';
 import {
   isRealTelegramUserId,
@@ -207,4 +207,146 @@ export function resolveDefaultPaymentInstructions(
       ? settings.paymentInstructionsTemplate
       : DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE;
   return renderPaymentInstructions(template, collector?.zelle, settings.paymentInstructions);
+}
+
+function organizersEqual(
+  a: readonly OrganizerConfig[],
+  b: readonly OrganizerConfig[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i];
+    const right = b[i];
+    if (
+      left.playerId !== right.playerId ||
+      left.name !== right.name ||
+      left.username !== right.username ||
+      left.telegramUserId !== right.telegramUserId ||
+      left.zelle !== right.zelle
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Reconciles Settings `organizers` and `defaultCollectorPlayerId` when Players in the
+ * Central Player Directory are edited, promoted, or merged.
+ * Returns `null` when no Settings change is needed so callers avoid unnecessary writes.
+ */
+export function reconcileSettingsWithPlayerMutation(
+  settings: V2AppSettings,
+  upserts: readonly Player[],
+  deleteIds: readonly string[],
+): V2AppSettings | null {
+  const existingOrganizers = settings.organizers ?? [];
+  if (existingOrganizers.length === 0 || upserts.length === 0) {
+    return null;
+  }
+
+  const deleteSet = new Set(deleteIds);
+  const upsertById = new Map<string, Player>();
+  const upsertByTelegramId = new Map<number, Player>();
+  const upsertByHandle = new Map<string, Player>();
+
+  for (const player of upserts) {
+    upsertById.set(player.id, player);
+    if (isRealTelegramUserId(player.telegramUserId)) {
+      upsertByTelegramId.set(player.telegramUserId, player);
+    }
+    const normalized = player.username ? normalizeHandle(player.username) : '';
+    if (normalized) {
+      upsertByHandle.set(normalized, player);
+    }
+  }
+
+  const idRemap = new Map<string, string>();
+  const mappedOrganizers: OrganizerConfig[] = [];
+
+  for (const organizer of existingOrganizers) {
+    let matched = upsertById.get(organizer.playerId);
+    if (!matched && isRealTelegramUserId(organizer.telegramUserId)) {
+      matched = upsertByTelegramId.get(organizer.telegramUserId);
+    }
+    if (!matched && deleteSet.has(organizer.playerId)) {
+      const normalized = organizer.username ? normalizeHandle(organizer.username) : '';
+      if (normalized) {
+        matched = upsertByHandle.get(normalized);
+      }
+      if (!matched && upserts.length === 1) {
+        matched = upserts[0];
+      }
+    }
+    if (!matched && !isRealTelegramUserId(organizer.telegramUserId) && organizer.username) {
+      const normalized = normalizeHandle(organizer.username);
+      if (normalized) {
+        matched = upsertByHandle.get(normalized);
+      }
+    }
+
+    if (!matched) {
+      mappedOrganizers.push(organizer);
+      continue;
+    }
+
+    if (matched.id !== organizer.playerId) {
+      idRemap.set(organizer.playerId, matched.id);
+    }
+
+    const cleanedUsername = stripLeadingAt(matched.username);
+    const cleanedName = matched.name.trim() || organizer.name;
+    const zelle = organizer.zelle?.trim();
+
+    mappedOrganizers.push({
+      playerId: matched.id,
+      name: cleanedName,
+      ...(cleanedUsername ? { username: cleanedUsername } : {}),
+      ...(isRealTelegramUserId(matched.telegramUserId)
+        ? { telegramUserId: matched.telegramUserId }
+        : {}),
+      ...(zelle ? { zelle } : {}),
+    });
+  }
+
+  // Deduplicate organizers collapsed onto the same canonical playerId, preserving Zelle.
+  const dedupedById = new Map<string, OrganizerConfig>();
+  const nextOrganizers: OrganizerConfig[] = [];
+  for (const organizer of mappedOrganizers) {
+    const existing = dedupedById.get(organizer.playerId);
+    if (!existing) {
+      const copy = { ...organizer };
+      dedupedById.set(organizer.playerId, copy);
+      nextOrganizers.push(copy);
+    } else if (!existing.zelle && organizer.zelle) {
+      existing.zelle = organizer.zelle;
+    }
+  }
+
+  const normalizedNextOrganizers = normalizeOrganizers(nextOrganizers);
+  const currentDefaultCollectorId = settings.defaultCollectorPlayerId?.trim() || undefined;
+  let nextDefaultCollectorId = currentDefaultCollectorId
+    ? idRemap.get(currentDefaultCollectorId) ?? currentDefaultCollectorId
+    : undefined;
+
+  if (
+    nextDefaultCollectorId &&
+    !normalizedNextOrganizers.some((org) => org.playerId === nextDefaultCollectorId)
+  ) {
+    nextDefaultCollectorId = undefined;
+  }
+
+  if (
+    organizersEqual(existingOrganizers, normalizedNextOrganizers) &&
+    currentDefaultCollectorId === nextDefaultCollectorId
+  ) {
+    return null;
+  }
+
+  const { defaultCollectorPlayerId: _prevCollector, ...rest } = settings;
+  return {
+    ...rest,
+    organizers: normalizedNextOrganizers,
+    ...(nextDefaultCollectorId ? { defaultCollectorPlayerId: nextDefaultCollectorId } : {}),
+  };
 }
