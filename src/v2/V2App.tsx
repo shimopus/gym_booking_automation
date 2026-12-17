@@ -30,6 +30,7 @@ import {
   addPaymentSummaryRow,
   removePaymentSummaryRow,
   resendPaymentSummary,
+  retryPaymentSummarySync,
   togglePaymentRowPaid,
   updatePaymentSummaryHeader,
   updatePaymentSummaryRow,
@@ -761,6 +762,7 @@ function V2Workspace({
               onAddPlayer={(input) => addPaymentSummaryRow(adapters, finalizedPoll.id, input)}
               onRemoveRow={(rowId) => removePaymentSummaryRow(adapters, finalizedPoll.id, rowId)}
               onResendSummary={() => resendPaymentSummary(adapters, finalizedPoll.id)}
+              onRetrySync={() => retryPaymentSummarySync(adapters, finalizedPoll.id)}
               onCreateManualPlayer={handleCreateManualPlayer}
             />
           )}

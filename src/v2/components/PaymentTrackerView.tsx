@@ -8,6 +8,7 @@ import {
   DollarSign,
   Loader2,
   Plus,
+  RefreshCw,
   Send,
   Trash2,
   UserPlus,
@@ -29,6 +30,7 @@ import {
   parseTelegramUserIdInput,
 } from '../domain/telegramFormatter';
 import type { PaymentSummaryRow, Player, V2Poll } from '../types';
+import { ConfirmModal } from './ConfirmModal';
 import { FallbackOptionSection } from './FallbackOptionCard';
 import { PlayerPicker, type PlayerPickerOption } from './PlayerPicker';
 
@@ -50,12 +52,14 @@ export interface PaymentTrackerViewProps {
   ) => Promise<PaymentTrackerResult>;
   onRemoveRow: (rowId: string) => Promise<PaymentTrackerResult>;
   onResendSummary: () => Promise<PaymentTrackerResult>;
+  onRetrySync?: () => Promise<PaymentTrackerResult>;
   onCreateManualPlayer: (input: CreateManualPlayerInput) => Promise<Player>;
 }
 
 interface SyncErrorBannerState {
   message: string;
   canResend: boolean;
+  canRetrySync: boolean;
 }
 
 function getInitials(name: string): string {
@@ -75,14 +79,14 @@ interface PaymentRowCardProps {
     rowId: string,
     patch: UpdatePaymentSummaryRowPatch,
   ) => Promise<PaymentTrackerResult>;
-  onRemoveRow: (rowId: string) => Promise<void>;
+  onRequestRemove: (row: PaymentSummaryRow) => void;
 }
 
 function PaymentRowCard({
   row,
   onTogglePaid,
   onUpdateRow,
-  onRemoveRow,
+  onRequestRemove,
 }: PaymentRowCardProps) {
   const initialRealTgId = isRealTelegramUserId(row.telegramUserId)
     ? row.telegramUserId
@@ -95,7 +99,6 @@ function PaymentRowCard({
   const [tgIdError, setTgIdError] = useState<string | null>(null);
   const [amountDraft, setAmountDraft] = useState(row.amount.toFixed(2));
   const [isToggling, setIsToggling] = useState(false);
-  const [isRemoving, setIsRemoving] = useState(false);
 
   const nameFocusedRef = useRef(false);
   const handleFocusedRef = useRef(false);
@@ -108,10 +111,13 @@ function PaymentRowCard({
   const lastCommittedAmountRef = useRef(row.amount);
 
   const committingNameRef = useRef(false);
+  const revertingNameRef = useRef(false);
   const committingHandleRef = useRef(false);
+  const revertingHandleRef = useRef(false);
   const committingTgIdRef = useRef(false);
   const revertingTgIdRef = useRef(false);
   const committingAmountRef = useRef(false);
+  const revertingAmountRef = useRef(false);
 
   useEffect(() => {
     lastCommittedNameRef.current = row.name;
@@ -161,7 +167,11 @@ function PaymentRowCard({
       const result = await onUpdateRow(row.id, { name: trimmed });
       if (result.status !== 'store_error') {
         lastCommittedNameRef.current = trimmed;
+      } else {
+        setNameDraft(lastCommittedNameRef.current);
       }
+    } catch {
+      setNameDraft(lastCommittedNameRef.current);
     } finally {
       committingNameRef.current = false;
     }
@@ -180,7 +190,11 @@ function PaymentRowCard({
       const result = await onUpdateRow(row.id, { username: cleaned ?? '' });
       if (result.status !== 'store_error') {
         lastCommittedHandleRef.current = cleaned;
+      } else {
+        setHandleDraft(lastCommittedHandleRef.current ?? '');
       }
+    } catch {
+      setHandleDraft(lastCommittedHandleRef.current ?? '');
     } finally {
       committingHandleRef.current = false;
     }
@@ -207,7 +221,19 @@ function PaymentRowCard({
       const result = await onUpdateRow(row.id, { telegramUserId: nextTgId ?? null });
       if (result.status !== 'store_error') {
         lastCommittedTgIdRef.current = nextTgId;
+      } else {
+        setTgIdDraft(
+          lastCommittedTgIdRef.current !== undefined
+            ? String(lastCommittedTgIdRef.current)
+            : '',
+        );
       }
+    } catch {
+      setTgIdDraft(
+        lastCommittedTgIdRef.current !== undefined
+          ? String(lastCommittedTgIdRef.current)
+          : '',
+      );
     } finally {
       committingTgIdRef.current = false;
     }
@@ -236,7 +262,11 @@ function PaymentRowCard({
       const result = await onUpdateRow(row.id, { amount: rounded });
       if (result.status !== 'store_error') {
         lastCommittedAmountRef.current = rounded;
+      } else {
+        setAmountDraft(lastCommittedAmountRef.current.toFixed(2));
       }
+    } catch {
+      setAmountDraft(lastCommittedAmountRef.current.toFixed(2));
     } finally {
       committingAmountRef.current = false;
     }
@@ -251,6 +281,7 @@ function PaymentRowCard({
       event.preventDefault();
       event.stopPropagation();
       event.nativeEvent.stopPropagation();
+      revertingNameRef.current = true;
       setNameDraft(lastCommittedNameRef.current);
       event.currentTarget.blur();
     }
@@ -265,6 +296,7 @@ function PaymentRowCard({
       event.preventDefault();
       event.stopPropagation();
       event.nativeEvent.stopPropagation();
+      revertingHandleRef.current = true;
       setHandleDraft(lastCommittedHandleRef.current ?? '');
       event.currentTarget.blur();
     }
@@ -297,6 +329,7 @@ function PaymentRowCard({
       event.preventDefault();
       event.stopPropagation();
       event.nativeEvent.stopPropagation();
+      revertingAmountRef.current = true;
       setAmountDraft(lastCommittedAmountRef.current.toFixed(2));
       event.currentTarget.blur();
     }
@@ -308,15 +341,6 @@ function PaymentRowCard({
       await onTogglePaid(row.id);
     } finally {
       setIsToggling(false);
-    }
-  };
-
-  const handleRemove = async () => {
-    setIsRemoving(true);
-    try {
-      await onRemoveRow(row.id);
-    } finally {
-      setIsRemoving(false);
     }
   };
 
@@ -348,10 +372,18 @@ function PaymentRowCard({
               data-testid={`payment-row-name-${row.id}`}
               onFocus={() => {
                 nameFocusedRef.current = true;
+                revertingNameRef.current = false;
               }}
-              onChange={(event) => setNameDraft(event.target.value)}
+              onChange={(event) => {
+                revertingNameRef.current = false;
+                setNameDraft(event.target.value);
+              }}
               onBlur={() => {
                 nameFocusedRef.current = false;
+                if (revertingNameRef.current) {
+                  revertingNameRef.current = false;
+                  return;
+                }
                 void commitName();
               }}
               onKeyDown={handleNameKeyDown}
@@ -368,10 +400,18 @@ function PaymentRowCard({
                 data-testid={`payment-row-handle-${row.id}`}
                 onFocus={() => {
                   handleFocusedRef.current = true;
+                  revertingHandleRef.current = false;
                 }}
-                onChange={(event) => setHandleDraft(event.target.value)}
+                onChange={(event) => {
+                  revertingHandleRef.current = false;
+                  setHandleDraft(event.target.value);
+                }}
                 onBlur={() => {
                   handleFocusedRef.current = false;
+                  if (revertingHandleRef.current) {
+                    revertingHandleRef.current = false;
+                    return;
+                  }
                   void commitHandle();
                 }}
                 onKeyDown={handleHandleKeyDown}
@@ -390,8 +430,10 @@ function PaymentRowCard({
                 data-testid={`payment-row-tgid-${row.id}`}
                 onFocus={() => {
                   tgIdFocusedRef.current = true;
+                  revertingTgIdRef.current = false;
                 }}
                 onChange={(event) => {
+                  revertingTgIdRef.current = false;
                   setTgIdDraft(event.target.value);
                   if (tgIdError) setTgIdError(null);
                 }}
@@ -427,10 +469,18 @@ function PaymentRowCard({
               data-testid={`payment-row-amount-${row.id}`}
               onFocus={() => {
                 amountFocusedRef.current = true;
+                revertingAmountRef.current = false;
               }}
-              onChange={(event) => setAmountDraft(event.target.value)}
+              onChange={(event) => {
+                revertingAmountRef.current = false;
+                setAmountDraft(event.target.value);
+              }}
               onBlur={() => {
                 amountFocusedRef.current = false;
+                if (revertingAmountRef.current) {
+                  revertingAmountRef.current = false;
+                  return;
+                }
                 void commitAmount();
               }}
               onKeyDown={handleAmountKeyDown}
@@ -440,7 +490,7 @@ function PaymentRowCard({
 
           <button
             type="button"
-            disabled={isToggling || isRemoving}
+            disabled={isToggling}
             aria-pressed={row.paid}
             aria-label={row.paid ? `Mark ${row.name} unpaid` : `Mark ${row.name} paid`}
             data-testid={`payment-row-toggle-${row.id}`}
@@ -465,20 +515,16 @@ function PaymentRowCard({
 
           <button
             type="button"
-            disabled={isRemoving || isToggling}
+            disabled={isToggling}
             aria-label={`Remove ${row.name} from Payment Summary`}
             data-testid={`payment-row-remove-${row.id}`}
             title="Remove row"
             onClick={() => {
-              void handleRemove();
+              onRequestRemove(row);
             }}
             className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
           >
-            {isRemoving ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Trash2 className="w-3.5 h-3.5" />
-            )}
+            <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
@@ -546,6 +592,7 @@ export function PaymentTrackerView({
   onAddPlayer,
   onRemoveRow,
   onResendSummary,
+  onRetrySync,
   onCreateManualPlayer,
 }: PaymentTrackerViewProps) {
   const summary = poll.paymentSummary;
@@ -557,13 +604,18 @@ export function PaymentTrackerView({
   const [showOriginalResults, setShowOriginalResults] = useState(!summary);
   const [syncError, setSyncError] = useState<SyncErrorBannerState | null>(null);
   const [isResending, setIsResending] = useState(false);
+  const [isRetryingSync, setIsRetryingSync] = useState(false);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [pendingRemoveRow, setPendingRemoveRow] = useState<PaymentSummaryRow | null>(null);
+  const [isConfirmingRemove, setIsConfirmingRemove] = useState(false);
 
   const titleFocusedRef = useRef(false);
   const instructionsFocusedRef = useRef(false);
   const lastCommittedTitleRef = useRef((summary?.title ?? '').trim());
   const lastCommittedInstructionsRef = useRef((summary?.instructions ?? '').trim());
   const committingHeaderRef = useRef(false);
+  const revertingTitleRef = useRef(false);
+  const revertingInstructionsRef = useRef(false);
 
   useEffect(() => {
     const committedTitle = (summary?.title ?? '').trim();
@@ -588,6 +640,7 @@ export function PaymentTrackerView({
     setIsPickerOpen(false);
     setAddAmountDraft('0');
     setShowOriginalResults(!hasPaymentSummary);
+    setPendingRemoveRow(null);
   }, [poll.id, hasPaymentSummary]);
 
   const rows = summary?.rows ?? [];
@@ -626,6 +679,7 @@ export function PaymentTrackerView({
         setSyncError({
           message: result.error ?? 'Failed to sync Payment Summary with Telegram.',
           canResend: Boolean(result.canResend),
+          canRetrySync: Boolean(result.canRetrySync),
         });
       }
       return result;
@@ -634,7 +688,7 @@ export function PaymentTrackerView({
         err instanceof Error
           ? err.message
           : 'Failed to sync Payment Summary with Telegram.';
-      setSyncError({ message, canResend: false });
+      setSyncError({ message, canResend: false, canRetrySync: false });
       return { ok: false, status: 'store_error', poll, error: message };
     } finally {
       setPendingSyncCount((count) => Math.max(0, count - 1));
@@ -659,13 +713,19 @@ export function PaymentTrackerView({
       if (result.status !== 'store_error') {
         lastCommittedTitleRef.current = nextTitle;
         lastCommittedInstructionsRef.current = nextInstructions;
+      } else {
+        setTitleDraft(lastCommittedTitleRef.current);
+        setInstructionsDraft(lastCommittedInstructionsRef.current);
       }
+    } catch {
+      setTitleDraft(lastCommittedTitleRef.current);
+      setInstructionsDraft(lastCommittedInstructionsRef.current);
     } finally {
       committingHeaderRef.current = false;
     }
   };
 
-  const handleHeaderKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+  const handleTitleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
       event.preventDefault();
       void commitHeaderIfChanged();
@@ -674,7 +734,18 @@ export function PaymentTrackerView({
       event.preventDefault();
       event.stopPropagation();
       event.nativeEvent.stopPropagation();
+      revertingTitleRef.current = true;
       setTitleDraft(lastCommittedTitleRef.current);
+      event.currentTarget.blur();
+    }
+  };
+
+  const handleInstructionsKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      event.nativeEvent.stopPropagation();
+      revertingInstructionsRef.current = true;
       setInstructionsDraft(lastCommittedInstructionsRef.current);
       event.currentTarget.blur();
     }
@@ -696,10 +767,11 @@ export function PaymentTrackerView({
         amount: parseInitialAddAmount(),
       }),
     );
-    if (result.ok || result.poll?.paymentSummary) {
-      setAddAmountDraft('0');
-      setIsPickerOpen(false);
+    if (result.status === 'store_error') {
+      throw new Error(result.error ?? 'Failed to add Player to Payment Summary.');
     }
+    setAddAmountDraft('0');
+    setIsPickerOpen(false);
   };
 
   const handleCreateAndAddManualPlayer = async (input: CreateManualPlayerInput) => {
@@ -713,10 +785,11 @@ export function PaymentTrackerView({
         amount: parseInitialAddAmount(),
       }),
     );
-    if (result.ok || result.poll?.paymentSummary) {
-      setAddAmountDraft('0');
-      setIsPickerOpen(false);
+    if (result.status === 'store_error') {
+      throw new Error(result.error ?? 'Failed to add Player to Payment Summary.');
     }
+    setAddAmountDraft('0');
+    setIsPickerOpen(false);
   };
 
   const handleResendClick = async () => {
@@ -725,6 +798,27 @@ export function PaymentTrackerView({
       await runMutation(() => onResendSummary());
     } finally {
       setIsResending(false);
+    }
+  };
+
+  const handleRetrySyncClick = async () => {
+    if (!onRetrySync) return;
+    setIsRetryingSync(true);
+    try {
+      await runMutation(() => onRetrySync());
+    } finally {
+      setIsRetryingSync(false);
+    }
+  };
+
+  const handleConfirmRemove = async () => {
+    if (!pendingRemoveRow) return;
+    setIsConfirmingRemove(true);
+    try {
+      await runMutation(() => onRemoveRow(pendingRemoveRow.id));
+    } finally {
+      setIsConfirmingRemove(false);
+      setPendingRemoveRow(null);
     }
   };
 
@@ -781,7 +875,7 @@ export function PaymentTrackerView({
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
               <button
                 type="button"
-                disabled={isResending || !hasBotToken}
+                disabled={isResending || isRetryingSync || !hasBotToken}
                 onClick={() => {
                   void handleResendClick();
                 }}
@@ -796,6 +890,29 @@ export function PaymentTrackerView({
               </button>
               <span className="text-[11px] text-red-700">
                 Posts a fresh Payment Summary message and re-links future edits to it.
+              </span>
+            </div>
+          )}
+
+          {syncError.canRetrySync && onRetrySync && (
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                disabled={isRetryingSync || isResending || !hasBotToken}
+                onClick={() => {
+                  void handleRetrySyncClick();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-xs transition-colors disabled:opacity-50"
+              >
+                {isRetryingSync ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                {isRetryingSync ? 'Retrying sync...' : 'Retry Sync'}
+              </button>
+              <span className="text-[11px] text-red-700">
+                Pushes the latest saved Payment Summary to Telegram.
               </span>
             </div>
           )}
@@ -847,13 +964,21 @@ export function PaymentTrackerView({
                 aria-label="Payment Summary title"
                 onFocus={() => {
                   titleFocusedRef.current = true;
+                  revertingTitleRef.current = false;
                 }}
-                onChange={(event) => setTitleDraft(event.target.value)}
+                onChange={(event) => {
+                  revertingTitleRef.current = false;
+                  setTitleDraft(event.target.value);
+                }}
                 onBlur={() => {
                   titleFocusedRef.current = false;
+                  if (revertingTitleRef.current) {
+                    revertingTitleRef.current = false;
+                    return;
+                  }
                   void commitHeaderIfChanged();
                 }}
-                onKeyDown={handleHeaderKeyDown}
+                onKeyDown={handleTitleKeyDown}
                 placeholder="💰 Summary Payments"
                 className="w-full px-3 py-1.5 text-xs font-semibold text-neutral-900 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
               />
@@ -866,22 +991,30 @@ export function PaymentTrackerView({
               >
                 Payment instructions / note
               </label>
-              <input
+              <textarea
                 id={`tracker-instructions-${poll.id}`}
-                type="text"
+                rows={2}
                 value={instructionsDraft}
                 aria-label="Payment instructions"
                 onFocus={() => {
                   instructionsFocusedRef.current = true;
+                  revertingInstructionsRef.current = false;
                 }}
-                onChange={(event) => setInstructionsDraft(event.target.value)}
+                onChange={(event) => {
+                  revertingInstructionsRef.current = false;
+                  setInstructionsDraft(event.target.value);
+                }}
                 onBlur={() => {
                   instructionsFocusedRef.current = false;
+                  if (revertingInstructionsRef.current) {
+                    revertingInstructionsRef.current = false;
+                    return;
+                  }
                   void commitHeaderIfChanged();
                 }}
-                onKeyDown={handleHeaderKeyDown}
+                onKeyDown={handleInstructionsKeyDown}
                 placeholder="Zelle details..."
-                className="w-full px-3 py-1.5 text-xs text-neutral-800 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400"
+                className="w-full px-3 py-1.5 text-xs text-neutral-800 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 resize-y"
               />
             </div>
           </div>
@@ -969,9 +1102,7 @@ export function PaymentTrackerView({
                     onUpdateRow={(rowId, patch) =>
                       runMutation(() => onUpdateRow(rowId, patch))
                     }
-                    onRemoveRow={async (rowId) => {
-                      await runMutation(() => onRemoveRow(rowId));
-                    }}
+                    onRequestRemove={(targetRow) => setPendingRemoveRow(targetRow)}
                   />
                 ))}
               </div>
@@ -1039,6 +1170,26 @@ export function PaymentTrackerView({
           </div>
         )}
       </div>
+
+      {pendingRemoveRow && (
+        <ConfirmModal
+          title="Remove Player from Payment Summary?"
+          description={
+            <p>
+              Remove <strong className="text-neutral-900">{pendingRemoveRow.name}</strong> (
+              {formatCurrency(pendingRemoveRow.amount)}) from this Payment Summary? This will
+              immediately update the live Telegram message.
+            </p>
+          }
+          confirmLabel="Remove Player"
+          tone="danger"
+          isConfirming={isConfirmingRemove}
+          onConfirm={handleConfirmRemove}
+          onClose={() => {
+            if (!isConfirmingRemove) setPendingRemoveRow(null);
+          }}
+        />
+      )}
     </div>
   );
 }

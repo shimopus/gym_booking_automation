@@ -441,9 +441,9 @@ export function PublishPreviewSection({
             >
               Payment instructions
             </label>
-            <input
+            <textarea
               id={`payment-instructions-${poll.id}`}
-              type="text"
+              rows={2}
               value={draftInstructions}
               onFocus={() => {
                 instructionsFocusedRef.current = true;
@@ -452,7 +452,7 @@ export function PublishPreviewSection({
               onBlur={handleInstructionsBlur}
               disabled={isPublishing}
               placeholder="Zelle details..."
-              className="w-full px-3 py-2 text-xs text-neutral-900 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 disabled:bg-neutral-50"
+              className="w-full px-3 py-2 text-xs text-neutral-900 bg-white border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 disabled:bg-neutral-50 resize-y"
             />
           </div>
         </div>

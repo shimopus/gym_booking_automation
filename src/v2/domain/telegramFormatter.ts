@@ -6,6 +6,8 @@ import { resolveDefaultPaymentInstructions } from './settings';
 export const MISSING_PRICE_WARNING_TEXT =
   '⚠️ Note: Some sessions had missing price data. Totals might be incomplete.';
 
+export const TELEGRAM_MESSAGE_MAX_LENGTH = 4096;
+
 export const MAX_REAL_TELEGRAM_USER_ID_EXCLUSIVE = 1_000_000_000_000;
 
 export const INVALID_TELEGRAM_USER_ID_MESSAGE =
