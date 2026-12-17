@@ -509,7 +509,7 @@ describe('V2App — Central Player Directory & Unified Post-Stop Roster Preparat
     const session0 = within(dialog).getByTestId('stopped-session-0');
     const priceInput = within(session0).getByLabelText(/court price/i);
 
-    // Clear and type 1, 2, 5 while none of the async store commits have completed yet
+    // Clear and type 1, 2, 5 rapidly -> debounced, so no per-keystroke store commits fire yet
     await user.clear(priceInput);
     expect(priceInput).toHaveValue(null);
 
@@ -521,13 +521,14 @@ describe('V2App — Central Player Directory & Unified Post-Stop Roster Preparat
 
     await user.type(priceInput, '5');
     expect(priceInput).toHaveValue(125);
+    expect(pendingFlushes).toHaveLength(0);
 
-    // Blur before pending Firestore writes finish -> still displays 125
+    // Blur flushes the pending price commit immediately -> still displays 125 while commit is in flight
     await user.tab();
     expect(priceInput).toHaveValue(125);
+    expect(pendingFlushes).toHaveLength(1);
 
-    // Flush delayed Firestore commits in order -> final persisted value is 125 ($125/3 -> $42.00, total $126.00)
-    expect(pendingFlushes.length).toBeGreaterThanOrEqual(4);
+    // Flush delayed Firestore commit -> final persisted value is 125 ($125/3 -> $42.00, total $126.00)
     while (pendingFlushes.length > 0) {
       const flush = pendingFlushes.shift()!;
       flush();
@@ -538,6 +539,26 @@ describe('V2App — Central Player Directory & Unified Post-Stop Roster Preparat
       expect(priceInput).toHaveValue(125);
       expect(within(session0).getByText('$42.00 / player')).toBeInTheDocument();
       expect(within(costSummary).getByText(/Total to collect: \$126\.00/)).toBeInTheDocument();
+    });
+
+    // Debounced commit without blur: typing 150 waits ~300ms then enqueues 1 commit without clobbering
+    await user.clear(priceInput);
+    await user.type(priceInput, '150');
+    expect(priceInput).toHaveValue(150);
+    await waitFor(() => {
+      expect(pendingFlushes).toHaveLength(1);
+    });
+    expect(priceInput).toHaveValue(150);
+
+    while (pendingFlushes.length > 0) {
+      const flush = pendingFlushes.shift()!;
+      flush();
+    }
+
+    await waitFor(() => {
+      expect(priceInput).toHaveValue(150);
+      expect(within(session0).getByText('$50.00 / player')).toBeInTheDocument();
+      expect(within(costSummary).getByText(/Total to collect: \$150\.00/)).toBeInTheDocument();
     });
   });
 
