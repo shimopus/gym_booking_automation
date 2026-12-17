@@ -31,6 +31,8 @@ export interface PublishPreviewSectionProps {
   calculation: PollRosterCalculation;
   settings: V2AppSettings;
   hasBotToken: boolean;
+  isPublishing?: boolean;
+  onPublishingChange?: (isPublishing: boolean) => void;
   onUpdatePoll: (updater: (current: V2Poll) => V2Poll) => Promise<void>;
   onPublish: (params: {
     poll: V2Poll;
@@ -94,6 +96,8 @@ export function PublishPreviewSection({
   calculation,
   settings,
   hasBotToken,
+  isPublishing: controlledIsPublishing,
+  onPublishingChange,
   onUpdatePoll,
   onPublish,
 }: PublishPreviewSectionProps) {
@@ -132,7 +136,14 @@ export function PublishPreviewSection({
       defaultCollector?.playerId ?? '',
     ),
   );
-  const [isPublishing, setIsPublishing] = useState(false);
+  const [localIsPublishing, setLocalIsPublishing] = useState(false);
+  const isPublishing = controlledIsPublishing ?? localIsPublishing;
+  const setPublishing = (next: boolean) => {
+    if (controlledIsPublishing === undefined) {
+      setLocalIsPublishing(next);
+    }
+    onPublishingChange?.(next);
+  };
   const [publishError, setPublishError] = useState<string | null>(null);
   const titleFocusedRef = useRef(false);
   const instructionsFocusedRef = useRef(false);
@@ -271,6 +282,7 @@ export function PublishPreviewSection({
   };
 
   const handleCollectorChange = (nextCollectorId: string) => {
+    if (isPublishing) return;
     if (nextCollectorId === CUSTOM_COLLECTOR_VALUE) {
       setSelectedCollectorId(CUSTOM_COLLECTOR_VALUE);
       return;
@@ -319,7 +331,7 @@ export function PublishPreviewSection({
   const handlePublishClick = async () => {
     if (!canPublishNow) return;
     setPublishError(null);
-    setIsPublishing(true);
+    setPublishing(true);
     try {
       const result = await onPublish({
         poll,
@@ -332,7 +344,7 @@ export function PublishPreviewSection({
     } catch (err) {
       setPublishError(err instanceof Error ? err.message : 'Failed to publish to Telegram.');
     } finally {
-      setIsPublishing(false);
+      setPublishing(false);
     }
   };
 

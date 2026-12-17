@@ -14,7 +14,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import type { PollVoteProjection, ProjectedOption } from '../domain/fcfsReplay';
+import type { PollVoteProjection } from '../domain/fcfsReplay';
 import { formatCurrency, stripLeadingAt } from '../domain/formatters';
 import type {
   AddPaymentSummaryRowInput,
@@ -24,9 +24,14 @@ import type {
 } from '../domain/paymentTracker';
 import type { CreateManualPlayerInput } from '../domain/playerDirectory';
 import {
+  calculatePollRoster,
+  type CalculatedSessionRoster,
+} from '../domain/rosterCalculator';
+import {
   computePaymentSummaryTotal,
   isRealTelegramUserId,
   MISSING_PRICE_WARNING_TEXT,
+  parsePublishedLineupLines,
   parseTelegramUserIdInput,
 } from '../domain/telegramFormatter';
 import type { PaymentSummaryRow, Player, V2Poll } from '../types';
@@ -538,43 +543,215 @@ function PaymentRowCard({
   );
 }
 
-function OriginalSessionBreakdownCard({ option }: { option: ProjectedOption }) {
+export function PublishedLineupsSection({ poll }: { poll: V2Poll }) {
+  const lineups = useMemo(
+    () => [...(poll.publishedLineups ?? [])].sort((a, b) => a.optionIndex - b.optionIndex),
+    [poll.publishedLineups],
+  );
+
+  if (lineups.length === 0) {
+    return null;
+  }
+
+  return (
+    <div data-testid="published-lineups-section" className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="w-1.5 h-4 bg-emerald-500 rounded-full" />
+          <h3 className="text-xs font-bold text-neutral-900 uppercase tracking-wider">
+            Published Lineups ({lineups.length})
+          </h3>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {lineups.map((lineup) => {
+          const sessionTitle =
+            poll.options[lineup.optionIndex]?.text ?? `Session #${lineup.optionIndex + 1}`;
+          const lines = parsePublishedLineupLines(lineup.text);
+          return (
+            <div
+              key={lineup.optionIndex}
+              data-testid={`published-lineup-${lineup.optionIndex}`}
+              className="rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold text-neutral-900">{sessionTitle}</h4>
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full shrink-0">
+                  <Check className="w-3 h-3 text-emerald-600" />
+                  Sent
+                </span>
+              </div>
+
+              {lines.length === 0 ? (
+                <p className="text-xs text-neutral-400 italic">
+                  No Players recorded in this Lineup.
+                </p>
+              ) : (
+                <ul className="space-y-0.5 text-xs text-neutral-800 bg-white rounded-xl border border-neutral-200/80 p-3">
+                  {lines.map((line, index) => (
+                    <li key={`${lineup.optionIndex}-${index}`}>{line}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function PostStopSessionBreakdownCard({ session }: { session: CalculatedSessionRoster }) {
+  let selectedSequence = 0;
+
   return (
     <div
-      data-testid={`finalized-session-${option.optionIndex}`}
-      className="rounded-xl border border-neutral-200 bg-white p-3.5 space-y-2.5"
+      data-testid={`finalized-session-${session.optionIndex}`}
+      className={`rounded-xl border p-3.5 space-y-2.5 ${
+        session.isIncluded
+          ? 'bg-white border-neutral-200'
+          : 'bg-neutral-50/80 border-neutral-200/80 opacity-85'
+      }`}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="space-y-0.5">
-          <h4 className="text-xs font-bold text-neutral-900">{option.text}</h4>
-          <p className="text-[11px] text-neutral-500">
-            Court Price:{' '}
-            <strong className="text-neutral-700">
-              {option.courtPrice !== undefined && option.courtPrice > 0
-                ? formatCurrency(option.courtPrice)
-                : 'TBD'}
-            </strong>
-          </p>
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h4
+              className={`text-xs font-bold ${
+                session.isIncluded ? 'text-neutral-900' : 'text-neutral-500 line-through'
+              }`}
+            >
+              {session.text}
+            </h4>
+            <span
+              className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${
+                session.isIncluded
+                  ? 'bg-emerald-100 text-emerald-700'
+                  : 'bg-neutral-200 text-neutral-600'
+              }`}
+            >
+              {session.isIncluded ? 'Included' : 'Excluded'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-500">
+            <span>
+              Court Price:{' '}
+              <strong className="text-neutral-700">
+                {session.courtPrice !== undefined && session.courtPrice > 0
+                  ? formatCurrency(session.courtPrice)
+                  : 'TBD'}
+              </strong>
+            </span>
+            {session.isIncluded && session.sharePerPlayer > 0 && (
+              <span className="text-indigo-700 bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-md font-semibold">
+                {formatCurrency(session.sharePerPlayer)} / player
+              </span>
+            )}
+          </div>
         </div>
-        <span className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md">
-          {option.voterCount} {option.voterCount === 1 ? 'voter' : 'voters'}
+        <span className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md shrink-0">
+          {session.selectedCount}
+          {session.players.length !== session.selectedCount ? ` / ${session.players.length}` : ''}{' '}
+          selected
         </span>
       </div>
 
-      {option.voters.length === 0 ? (
-        <p className="text-xs text-neutral-400 italic">No votes.</p>
+      {session.players.length === 0 ? (
+        <p className="text-xs text-neutral-400 italic">No Players in this Roster.</p>
       ) : (
         <div className="flex flex-wrap gap-1.5">
-          {option.voters.map((voter, index) => (
-            <div
-              key={voter.playerId}
-              className="text-xs border px-2 py-0.5 rounded-lg inline-flex items-center gap-1 bg-emerald-50 border-emerald-200 text-emerald-800"
-            >
-              <span className="font-bold opacity-60">{index + 1}.</span>
-              <span className="font-medium">{voter.name}</span>
-              {voter.username && <span className="opacity-70">@{voter.username}</span>}
+          {session.players.map((player) => {
+            const rosterNumber = player.selected ? ++selectedSequence : null;
+            return (
+              <div
+                key={player.playerId}
+                data-selected={player.selected ? 'true' : 'false'}
+                className={`text-xs border px-2 py-0.5 rounded-lg inline-flex items-center gap-1 ${
+                  player.selected
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-neutral-100 border-neutral-200 text-neutral-500'
+                }`}
+              >
+                <span className="font-bold opacity-60">
+                  {rosterNumber !== null ? `${rosterNumber}.` : '–'}
+                </span>
+                <span className={`font-medium ${player.selected ? '' : 'line-through'}`}>
+                  {player.name}
+                </span>
+                {player.username && <span className="opacity-70">@{player.username}</span>}
+                {!player.selected && (
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-500 ml-0.5">
+                    Unselected
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PostStopRosterBreakdown({
+  poll,
+  defaultExpanded = false,
+}: {
+  poll: V2Poll;
+  defaultExpanded?: boolean;
+}) {
+  const [isExpanded, setIsExpanded] = useState(defaultExpanded);
+
+  useEffect(() => {
+    setIsExpanded(defaultExpanded);
+  }, [poll.id, defaultExpanded]);
+
+  const rosterCalculation = useMemo(() => calculatePollRoster(poll), [poll]);
+
+  return (
+    <div className="space-y-3">
+      <button
+        type="button"
+        aria-expanded={isExpanded}
+        onClick={() => setIsExpanded((prev) => !prev)}
+        className="w-full flex items-center justify-between gap-2 py-1 text-left group"
+      >
+        <div className="flex items-center gap-2">
+          <span className="w-1.5 h-4 bg-neutral-300 rounded-full" />
+          <span className="text-xs font-bold text-neutral-700 group-hover:text-neutral-900 uppercase tracking-wider transition-colors">
+            Post-Stop Roster Breakdown &middot; Original Poll Results
+          </span>
+          <span className="text-[11px] font-medium text-neutral-400">
+            ({rosterCalculation.includedSessions.length} of {rosterCalculation.sessions.length}{' '}
+            Sessions included)
+          </span>
+        </div>
+        {isExpanded ? (
+          <ChevronDown className="w-4 h-4 text-neutral-400" />
+        ) : (
+          <ChevronRight className="w-4 h-4 text-neutral-400" />
+        )}
+      </button>
+
+      {isExpanded && (
+        <div data-testid="original-poll-results" className="space-y-4">
+          <div data-testid="post-stop-roster-breakdown" className="space-y-4">
+            <div className="space-y-2.5">
+              {rosterCalculation.sessions.map((session) => (
+                <PostStopSessionBreakdownCard key={session.optionIndex} session={session} />
+              ))}
             </div>
-          ))}
+
+            <FallbackOptionSection
+              fallbackOptions={rosterCalculation.fallbackOptions.map((option) => ({
+                optionIndex: option.optionIndex,
+                text: option.text,
+                voters: option.players,
+              }))}
+              headingLevel="h4"
+            />
+          </div>
         </div>
       )}
     </div>
@@ -583,7 +760,7 @@ function OriginalSessionBreakdownCard({ option }: { option: ProjectedOption }) {
 
 export function PaymentTrackerView({
   poll,
-  projection,
+  projection: _projection,
   directoryPlayers,
   hasBotToken,
   onTogglePaid,
@@ -601,7 +778,6 @@ export function PaymentTrackerView({
   const [instructionsDraft, setInstructionsDraft] = useState(summary?.instructions ?? '');
   const [isPickerOpen, setIsPickerOpen] = useState(false);
   const [addAmountDraft, setAddAmountDraft] = useState('0');
-  const [showOriginalResults, setShowOriginalResults] = useState(!summary);
   const [syncError, setSyncError] = useState<SyncErrorBannerState | null>(null);
   const [isResending, setIsResending] = useState(false);
   const [isRetryingSync, setIsRetryingSync] = useState(false);
@@ -639,7 +815,6 @@ export function PaymentTrackerView({
     setSyncError(null);
     setIsPickerOpen(false);
     setAddAmountDraft('0');
-    setShowOriginalResults(!hasPaymentSummary);
     setPendingRemoveRow(null);
   }, [poll.id, hasPaymentSummary]);
 
@@ -657,15 +832,6 @@ export function PaymentTrackerView({
     }
     return ids;
   }, [rows]);
-
-  const sessionOptions = useMemo(
-    () => projection.options.filter((option) => !option.isFallback),
-    [projection.options],
-  );
-  const fallbackOptions = useMemo(
-    () => projection.options.filter((option) => option.isFallback),
-    [projection.options],
-  );
 
   const runMutation = async (
     action: () => Promise<PaymentTrackerResult>,
@@ -1111,64 +1277,10 @@ export function PaymentTrackerView({
         </div>
       )}
 
-      {/* Secondary / Collapsible Original Poll Results */}
-      <div className="pt-2 border-t border-neutral-200 space-y-3">
-        <button
-          type="button"
-          aria-expanded={showOriginalResults}
-          onClick={() => setShowOriginalResults((prev) => !prev)}
-          className="w-full flex items-center justify-between gap-2 py-1 text-left group"
-        >
-          <div className="flex items-center gap-2">
-            <span className="w-1.5 h-4 bg-neutral-300 rounded-full" />
-            <span className="text-xs font-bold text-neutral-700 group-hover:text-neutral-900 uppercase tracking-wider transition-colors">
-              Original Poll Results
-            </span>
-            <span className="text-[11px] font-medium text-neutral-400">
-              ({projection.totalUniqueVoters}{' '}
-              {projection.totalUniqueVoters === 1 ? 'voter' : 'voters'})
-            </span>
-          </div>
-          {showOriginalResults ? (
-            <ChevronDown className="w-4 h-4 text-neutral-400" />
-          ) : (
-            <ChevronRight className="w-4 h-4 text-neutral-400" />
-          )}
-        </button>
-
-        {showOriginalResults && (
-          <div data-testid="original-poll-results" className="space-y-4">
-            <div className="space-y-2.5">
-              {sessionOptions.map((option) => (
-                <OriginalSessionBreakdownCard key={option.optionIndex} option={option} />
-              ))}
-            </div>
-
-            <FallbackOptionSection fallbackOptions={fallbackOptions} headingLevel="h4" />
-
-            {poll.publishedLineups && poll.publishedLineups.length > 0 && (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-1.5 h-4 bg-emerald-500 rounded-full" />
-                  <h4 className="text-xs font-bold text-neutral-700 uppercase tracking-wider">
-                    Published Lineups ({poll.publishedLineups.length})
-                  </h4>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {poll.publishedLineups.map((lineup) => (
-                    <span
-                      key={lineup.optionIndex}
-                      className="inline-flex items-center gap-1.5 text-xs bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-1 rounded-lg"
-                    >
-                      <Check className="w-3 h-3 text-emerald-600" />
-                      {poll.options[lineup.optionIndex]?.text ?? `Session #${lineup.optionIndex + 1}`}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
+      {/* Published Lineups & Collapsible Post-Stop Roster Breakdown */}
+      <div className="pt-2 border-t border-neutral-200 space-y-5">
+        <PublishedLineupsSection poll={poll} />
+        <PostStopRosterBreakdown poll={poll} defaultExpanded={!hasPaymentSummary} />
       </div>
 
       {pendingRemoveRow && (
