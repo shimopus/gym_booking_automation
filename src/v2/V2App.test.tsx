@@ -34,7 +34,7 @@ describe('V2App — Auth Gate & Workspace Shell', () => {
     expect(screen.getByRole('heading', { name: /access restricted/i })).toBeInTheDocument();
     expect(screen.getByText(/stranger@gmail\.com/i)).toBeInTheDocument();
     expect(adapters.controls.getTotalProtectedSubscriptionAttempts()).toBe(0);
-    expect(screen.queryByRole('button', { name: /active polls/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /active polls/i })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /sign out/i }));
     expect(screen.getByRole('button', { name: /sign in with google/i })).toBeInTheDocument();
@@ -101,8 +101,8 @@ describe('V2App — Auth Gate & Workspace Shell', () => {
       expect(screen.getByText(email)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /settings/i })).toBeInTheDocument();
 
-      const activePollsTab = screen.getByRole('button', { name: /active polls/i });
-      const createPollTab = screen.getByRole('button', { name: /create poll/i });
+      const activePollsTab = screen.getByRole('tab', { name: /active polls/i });
+      const createPollTab = screen.getByRole('tab', { name: /create poll/i });
       expect(activePollsTab).toBeInTheDocument();
       expect(createPollTab).toBeInTheDocument();
       expect(activePollsTab).toHaveTextContent('1');

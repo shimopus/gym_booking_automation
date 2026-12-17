@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CalendarDays, Download, Loader2, X } from 'lucide-react';
 import { formatCurrency } from '../domain/formatters';
-import { useEscapeKey } from '../hooks/useEscapeKey';
+import { useEscapeKey, useModalDialog } from '../hooks/useEscapeKey';
 import { getLegacyPollPreview } from '../legacyBridge';
 import type { LegacyPoll, SavedChat } from '../types';
 import { PollStageBadge } from './ActivePollsTab';
@@ -48,7 +48,9 @@ export function ImportLegacyModal({
     }
   }, [legacyPolls.length, onClose]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
   useEscapeKey(onClose, !isImporting);
+  useModalDialog(dialogRef);
 
   const handleImportClick = async (poll: LegacyPoll) => {
     if (!trimmedChatId) {
@@ -69,18 +71,19 @@ export function ImportLegacyModal({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label="Import from Legacy"
+      tabIndex={-1}
       className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-      onClick={() => {
-        if (!isImporting) onClose();
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !isImporting) {
+          onClose();
+        }
       }}
     >
-      <div
-        className="bg-white rounded-3xl shadow-2xl border border-neutral-200 max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden"
-        onClick={(event) => event.stopPropagation()}
-      >
+      <div className="bg-white rounded-3xl shadow-2xl border border-neutral-200 max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden">
         <div className="px-6 py-4 border-b border-neutral-200 bg-neutral-50/60 flex items-start justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">

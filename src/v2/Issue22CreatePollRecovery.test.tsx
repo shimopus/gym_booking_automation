@@ -320,7 +320,7 @@ describe('Issue #22 — Create Poll limits, duplicate-send recovery, and draft p
 
     render(<V2App adapters={adapters} />);
 
-    await user.click(screen.getByRole('button', { name: /Create Poll/i }));
+    await user.click(screen.getByRole('tab', { name: /Create Poll/i }));
 
     const questionInput = screen.getByLabelText('Poll Question') as HTMLInputElement;
     await user.clear(questionInput);
@@ -332,8 +332,8 @@ describe('Issue #22 — Create Poll limits, duplicate-send recovery, and draft p
     await user.selectOptions(screen.getByLabelText('Court for Session 2'), 'VB2');
 
     // Switch to Active Polls and back to Create Poll
-    await user.click(screen.getByRole('button', { name: /Active Polls/i }));
-    await user.click(screen.getByRole('button', { name: /Create Poll/i }));
+    await user.click(screen.getByRole('tab', { name: /Active Polls/i }));
+    await user.click(screen.getByRole('tab', { name: /Create Poll/i }));
 
     expect((screen.getByLabelText('Poll Question') as HTMLInputElement).value).toBe(
       'Friday Night Volleyball',
@@ -353,8 +353,8 @@ describe('Issue #22 — Create Poll limits, duplicate-send recovery, and draft p
     });
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
 
-    await user.click(screen.getByRole('button', { name: /Active Polls/i }));
-    await user.click(screen.getByRole('button', { name: /Create Poll/i }));
+    await user.click(screen.getByRole('tab', { name: /Active Polls/i }));
+    await user.click(screen.getByRole('tab', { name: /Create Poll/i }));
 
     expect(screen.getByRole('button', { name: /Retry Save/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Preview & Send Poll/i })).toBeDisabled();
@@ -386,7 +386,7 @@ describe('Issue #22 — Create Poll limits, duplicate-send recovery, and draft p
     expect(screen.getByRole('heading', { name: 'Archived Polls' })).toBeInTheDocument();
 
     // Switch to Create Poll and create a poll
-    await user.click(screen.getByRole('button', { name: /Create Poll/i }));
+    await user.click(screen.getByRole('tab', { name: /Create Poll/i }));
     const questionInput = screen.getByLabelText('Poll Question') as HTMLInputElement;
     await user.clear(questionInput);
     await user.type(questionInput, 'Sunday Open Gym');

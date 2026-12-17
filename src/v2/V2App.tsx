@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type { RuntimeAdapters } from './adapters/types';
-import { useEscapeKey } from './hooks/useEscapeKey';
+import { useEscapeKey, useModalDialog } from './hooks/useEscapeKey';
 import { ActivePollsTab } from './components/ActivePollsTab';
 import { ConfirmModal } from './components/ConfirmModal';
 import {
@@ -106,13 +106,17 @@ function SettingsLoadingModal({
   error: string | null;
   onClose: () => void;
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
   useEscapeKey(onClose, true);
+  useModalDialog(dialogRef);
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label="Loading settings"
+      tabIndex={-1}
       className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
@@ -796,7 +800,7 @@ function V2Workspace({
   };
 
   return (
-    <div className="min-h-screen bg-neutral-50 p-4 md:p-8 font-sans text-neutral-900">
+    <div className="min-h-screen bg-neutral-50 p-4 pb-20 md:p-8 md:pb-20 font-sans text-neutral-900">
       <div className="max-w-6xl mx-auto space-y-8">
         <header className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           <div className="flex items-start gap-4">
@@ -863,15 +867,21 @@ function V2Workspace({
         )}
 
         <main className="bg-white rounded-2xl shadow-sm border border-neutral-200 min-h-[500px] flex flex-col overflow-hidden">
-          <div className="flex border-b border-neutral-200 bg-neutral-50/50">
+          <div
+            role="tablist"
+            aria-label="Main navigation"
+            className="flex border-b border-neutral-200 bg-neutral-50/50"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === 'polls'}
               onClick={() => {
                 setActiveTab('polls');
                 setPollView('active');
                 setUnarchiveError(null);
               }}
-              className={`flex-1 py-4 text-sm font-bold transition-all border-b-2 flex items-center justify-center gap-2 ${
+              className={`flex-1 py-4 text-sm font-bold transition-all border-b-2 flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${
                 activeTab === 'polls'
                   ? 'border-indigo-600 text-indigo-600 bg-white'
                   : 'border-transparent text-neutral-400 hover:text-neutral-600 hover:bg-neutral-50'
@@ -888,11 +898,13 @@ function V2Workspace({
 
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === 'create'}
               onClick={() => {
                 setActiveTab('create');
                 setUnarchiveError(null);
               }}
-              className={`flex-1 py-4 text-sm font-bold transition-all border-b-2 flex items-center justify-center gap-2 ${
+              className={`flex-1 py-4 text-sm font-bold transition-all border-b-2 flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${
                 activeTab === 'create'
                   ? 'border-indigo-600 text-indigo-600 bg-white'
                   : 'border-transparent text-neutral-400 hover:text-neutral-600 hover:bg-neutral-50'
@@ -952,7 +964,7 @@ function V2Workspace({
                     >
                       <Download className="w-3.5 h-3.5" />
                       Import from Legacy
-                      <span className="bg-indigo-50 text-indigo-600 px-1.5 py-0.2 rounded-full text-[10px]">
+                      <span className="bg-indigo-50 text-indigo-600 px-1.5 py-0.5 rounded-full text-[10px]">
                         {importableLegacyPolls.length}
                       </span>
                     </button>
@@ -990,7 +1002,7 @@ function V2Workspace({
                     <Archive className="w-3.5 h-3.5" />
                     Archived
                     {archivedPolls.length > 0 && (
-                      <span className="bg-neutral-100 text-neutral-600 px-1.5 py-0.2 rounded-full text-[10px]">
+                      <span className="bg-neutral-100 text-neutral-600 px-1.5 py-0.5 rounded-full text-[10px]">
                         {archivedPolls.length}
                       </span>
                     )}

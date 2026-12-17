@@ -323,7 +323,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-neutral-50 p-4 md:p-8 font-sans text-neutral-900">
+    <div className="min-h-screen bg-neutral-50 p-4 pb-20 md:p-8 md:pb-20 font-sans text-neutral-900">
       <div className="max-w-6xl mx-auto space-y-8">
         <Header user={user} setShowSettings={setShowSettings} />
 

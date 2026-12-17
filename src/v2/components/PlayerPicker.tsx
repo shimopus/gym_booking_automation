@@ -5,7 +5,13 @@ import {
   isRealTelegramUserId,
   parseTelegramUserIdInput,
 } from '../domain/telegramFormatter';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { Player } from '../types';
+
+function PickerEscapeGuard({ onClose }: { onClose: () => void }) {
+  useEscapeKey(onClose, true);
+  return null;
+}
 
 export interface PlayerPickerOption {
   id: string;
@@ -135,6 +141,7 @@ export function PlayerPicker({
       data-testid="player-picker"
       className="rounded-xl border border-indigo-200 bg-indigo-50/30 p-3.5 space-y-3.5"
     >
+      {onClose && <PickerEscapeGuard onClose={onClose} />}
       <div className="flex items-center justify-between gap-2">
         <div className="relative flex-1">
           <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />

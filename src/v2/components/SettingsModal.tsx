@@ -19,7 +19,7 @@ import {
   reorderList,
 } from '../domain/settings';
 import { isRealTelegramUserId } from '../domain/telegramFormatter';
-import { useEscapeKey } from '../hooks/useEscapeKey';
+import { useEscapeKey, useModalDialog } from '../hooks/useEscapeKey';
 import type { OrganizerConfig, Player, SavedChat, V2AppSettings } from '../types';
 import { ConfirmModal } from './ConfirmModal';
 import { PlayerPicker, type PlayerPickerOption } from './PlayerPicker';
@@ -243,6 +243,8 @@ export function SettingsModal({
   };
 
   useEscapeKey(requestClose, !isSaving && !confirmDiscardOpen);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalDialog(dialogRef);
 
   const handleAddChat = () => {
     setChatError(null);
@@ -485,10 +487,12 @@ export function SettingsModal({
   return (
     <>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="v2-settings-title"
-        onClick={(event) => {
+        tabIndex={-1}
+        onMouseDown={(event) => {
           if (event.target === event.currentTarget && !isSaving && !confirmDiscardOpen) {
             requestClose();
           }

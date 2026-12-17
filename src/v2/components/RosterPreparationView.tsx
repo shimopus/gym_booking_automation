@@ -393,7 +393,7 @@ function SessionRosterCard({
                       ? `Unselect ${player.name} from ${session.text}`
                       : `Select ${player.name} for ${session.text}`
                   }
-                  className="inline-flex items-center gap-1.5 text-left focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 text-left rounded-lg px-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-60"
                   title={
                     isLocked
                       ? 'Roster locked'
@@ -431,7 +431,7 @@ function SessionRosterCard({
                     onClick={() => onReorderPlayer(player.playerId, 'up')}
                     aria-label={`Move ${player.name} earlier in ${session.text}`}
                     title="Move earlier"
-                    className="p-0.5 rounded hover:bg-black/5 disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
+                    className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center rounded hover:bg-black/5 disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
                   </button>
@@ -441,7 +441,7 @@ function SessionRosterCard({
                     onClick={() => onReorderPlayer(player.playerId, 'down')}
                     aria-label={`Move ${player.name} later in ${session.text}`}
                     title="Move later"
-                    className="p-0.5 rounded hover:bg-black/5 disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
+                    className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center rounded hover:bg-black/5 disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
                   >
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>

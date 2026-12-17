@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { AlertCircle, Loader2, X } from 'lucide-react';
-import { useEscapeKey } from '../hooks/useEscapeKey';
+import { useEscapeKey, useModalDialog } from '../hooks/useEscapeKey';
 
 export interface ConfirmModalProps {
   title: string;
@@ -31,22 +31,25 @@ export function ConfirmModal({
   onConfirm,
   onClose,
 }: ConfirmModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
   useEscapeKey(onClose, !isConfirming);
+  useModalDialog(dialogRef);
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={title}
+      tabIndex={-1}
       className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[60] flex items-center justify-center p-4"
-      onClick={() => {
-        if (!isConfirming) onClose();
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !isConfirming) {
+          onClose();
+        }
       }}
     >
-      <div
-        className="bg-white rounded-2xl shadow-2xl border border-neutral-200 max-w-md w-full overflow-hidden"
-        onClick={(event) => event.stopPropagation()}
-      >
+      <div className="bg-white rounded-2xl shadow-2xl border border-neutral-200 max-w-md w-full overflow-hidden">
         <div className="px-6 py-4 border-b border-neutral-100 flex items-center justify-between gap-3">
           <h3 className="text-base font-bold text-neutral-900">{title}</h3>
           <button

@@ -1,7 +1,8 @@
+import { useRef } from 'react';
 import { Loader2, Send, X } from 'lucide-react';
 import { formatCurrency } from '../domain/formatters';
 import type { BuiltPollPayload } from '../domain/pollBuilder';
-import { useEscapeKey } from '../hooks/useEscapeKey';
+import { useEscapeKey, useModalDialog } from '../hooks/useEscapeKey';
 
 export interface ConfirmPollModalProps {
   payload: BuiltPollPayload;
@@ -22,14 +23,18 @@ export function ConfirmPollModal({
   onConfirm,
   onCancel,
 }: ConfirmPollModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
   useEscapeKey(onCancel, !isSending);
+  useModalDialog(dialogRef);
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="v2-confirm-poll-title"
-      onClick={(event) => {
+      tabIndex={-1}
+      onMouseDown={(event) => {
         if (event.target === event.currentTarget && !isSending) {
           onCancel();
         }
