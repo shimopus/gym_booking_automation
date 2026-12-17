@@ -53,7 +53,7 @@ describe('V2App — Central Player Directory Management Modal (#16)', () => {
     // Main workspace tabs remain strictly Active Polls and Create Poll
     const main = screen.getByRole('main');
     const tabBar = main.firstElementChild as HTMLElement;
-    const tabButtons = within(tabBar).getAllByRole('button');
+    const tabButtons = within(tabBar).getAllByRole('tab');
     expect(tabButtons.map((btn) => btn.textContent?.trim())).toEqual([
       'Active Polls',
       'Create Poll',

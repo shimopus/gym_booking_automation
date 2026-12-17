@@ -57,7 +57,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     render(<V2App adapters={adapters} />);
 
     // Switch to Create Poll tab
-    await user.click(screen.getByRole('button', { name: /create poll/i }));
+    await user.click(screen.getByRole('tab', { name: /create poll/i }));
 
     // Poll question pre-filled from Settings
     const questionInput = screen.getByLabelText(/poll question/i);
@@ -192,7 +192,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     };
 
     render(<V2App adapters={adapters} />);
-    await user.click(screen.getByRole('button', { name: /create poll/i }));
+    await user.click(screen.getByRole('tab', { name: /create poll/i }));
 
     // Fill a single Session with 30-minute start time
     await user.type(screen.getByLabelText(/date for session 1/i), '2026-12-16');
@@ -280,7 +280,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     });
 
     render(<V2App adapters={adapters} />);
-    await user.click(screen.getByRole('button', { name: /create poll/i }));
+    await user.click(screen.getByRole('tab', { name: /create poll/i }));
 
     // Fill Session 1
     await user.type(screen.getByLabelText(/date for session 1/i), '2026-12-15');
@@ -322,7 +322,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     render(<V2App adapters={adapters} />);
 
     // Create Poll 1 targeting default chat (-1001111111111)
-    await user.click(screen.getByRole('button', { name: /create poll/i }));
+    await user.click(screen.getByRole('tab', { name: /create poll/i }));
     await user.type(screen.getByLabelText(/date for session 1/i), '2026-12-15');
     await user.selectOptions(screen.getByLabelText(/court for session 1/i), 'VB1');
     await user.click(screen.getByRole('button', { name: /preview & send poll/i }));
@@ -346,7 +346,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     await user.click(within(settingsDialog).getByRole('button', { name: /save settings/i }));
 
     // Create Poll 2 -> should target -1002222222222 while Poll 1 stays bound to -1001111111111
-    await user.click(screen.getByRole('button', { name: /create poll/i }));
+    await user.click(screen.getByRole('tab', { name: /create poll/i }));
     await user.type(screen.getByLabelText(/date for session 1/i), '2026-12-17');
     await user.selectOptions(screen.getByLabelText(/court for session 1/i), 'VB2');
     await user.click(screen.getByRole('button', { name: /preview & send poll/i }));
@@ -391,7 +391,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     });
 
     render(<V2App adapters={adapters} />);
-    await user.click(screen.getByRole('button', { name: /create poll/i }));
+    await user.click(screen.getByRole('tab', { name: /create poll/i }));
 
     // Custom question, custom rate (2h * 125 = 250), and custom Court List populated from Settings
     expect(screen.getByLabelText(/poll question/i)).toHaveValue('Custom question?');
