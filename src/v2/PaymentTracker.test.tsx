@@ -344,7 +344,7 @@ describe('V2App — Live Payment Tracker (#10)', () => {
     });
   });
 
-  it('adds Players from the Central Player Directory or manually and removes rows immediately with escaped HTML and no split recalculation', async () => {
+  it('adds Players from the Central Player Directory or manually and removes rows after ConfirmModal confirmation with escaped HTML and no split recalculation', async () => {
     const user = userEvent.setup();
     const { adapters, poll } = await createSeededFinalizedWorkspace();
 
@@ -403,8 +403,16 @@ describe('V2App — Live Payment Tracker (#10)', () => {
     unsub();
     expect(directoryPlayers.some((p) => p.name === 'Evan <Guest>')).toBe(true);
 
-    // 3. Remove Bob -> syncs immediately and leaves remaining rows' amounts unchanged ($115.50 - $30 = $85.50)
+    // 3. Remove Bob -> requires ConfirmModal confirmation before modifying Telegram, then leaves remaining rows' amounts unchanged ($115.50 - $30 = $85.50)
     await user.click(within(dialog).getByTestId('payment-row-remove-tg_202'));
+
+    const confirmDialog = await screen.findByRole('dialog', {
+      name: /Remove Player from Payment Summary\?/i,
+    });
+    expect(within(dialog).getByTestId('payment-row-tg_202')).toBeInTheDocument();
+    expect(adapters.controls.getSentMessages()[0].editCount).toBe(2);
+
+    await user.click(within(confirmDialog).getByRole('button', { name: /^Remove Player$/i }));
 
     await waitFor(() => {
       expect(within(dialog).queryByTestId('payment-row-tg_202')).not.toBeInTheDocument();
@@ -526,7 +534,7 @@ describe('V2App — Live Payment Tracker (#10)', () => {
     expect(within(dialog).queryByTestId('payment-sync-error')).not.toBeInTheDocument();
   });
 
-  it('allows retrying inline row and header edits after a transient store failure without retyping', async () => {
+  it('reverts rejected inline row and header drafts on transient store failure and commits cleanly once re-entered', async () => {
     const user = userEvent.setup();
     const { adapters, poll } = await createSeededFinalizedWorkspace();
 
@@ -545,7 +553,7 @@ describe('V2App — Live Payment Tracker (#10)', () => {
     await user.click(await screen.findByTestId('poll-card-poll-finalized-e2e'));
     const dialog = await screen.findByRole('dialog', { name: poll.question });
 
-    // 1. Row edit fails transiently in Firestore
+    // 1. Row edit fails transiently in Firestore -> reverts draft to last committed value
     failNextStoreCommit = true;
     const aliceNameInput = within(dialog).getByTestId('payment-row-name-tg_101');
     await user.clear(aliceNameInput);
@@ -554,11 +562,12 @@ describe('V2App — Live Payment Tracker (#10)', () => {
 
     const rowErrorBanner = await within(dialog).findByTestId('payment-sync-error');
     expect(rowErrorBanner).toHaveTextContent(/Temporary Firestore outage/i);
-    expect(aliceNameInput).toHaveValue('Alice Retried');
+    expect(aliceNameInput).toHaveValue('Alice <Ace>');
     expect(adapters.controls.getSentMessages()[0].editCount).toBe(0);
 
-    // Retry the exact same edit via focus + Enter after store recovers -> MUST commit & sync!
-    await user.click(aliceNameInput);
+    // Re-enter edit and press Enter after store recovers -> MUST commit & sync!
+    await user.clear(aliceNameInput);
+    await user.type(aliceNameInput, 'Alice Retried');
     await user.keyboard('{Enter}');
 
     await waitFor(() => {
@@ -569,7 +578,7 @@ describe('V2App — Live Payment Tracker (#10)', () => {
       'Alice Retried (@alice): <b>$25.00</b> ❌',
     );
 
-    // 2. Header edit fails transiently in Firestore
+    // 2. Header edit fails transiently in Firestore -> reverts draft to last committed value
     failNextStoreCommit = true;
     const titleInput = within(dialog).getByLabelText(/Payment Summary title/i);
     await user.clear(titleInput);
@@ -578,11 +587,12 @@ describe('V2App — Live Payment Tracker (#10)', () => {
 
     const headerErrorBanner = await within(dialog).findByTestId('payment-sync-error');
     expect(headerErrorBanner).toHaveTextContent(/Temporary Firestore outage/i);
-    expect(titleInput).toHaveValue('💰 Retried Header');
+    expect(titleInput).toHaveValue('💰 Summary Payments');
     expect(adapters.controls.getSentMessages()[0].editCount).toBe(1);
 
-    // Retry header edit via focus + blur -> MUST commit & sync!
-    await user.click(titleInput);
+    // Re-enter header edit and blur after store recovers -> MUST commit & sync!
+    await user.clear(titleInput);
+    await user.type(titleInput, '💰 Retried Header');
     await user.tab();
 
     await waitFor(() => {
