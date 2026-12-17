@@ -57,6 +57,8 @@ function PreviewPlayerMention({ player }: { player: TelegramPlayerMentionInput }
   return <span>{player.name}</span>;
 }
 
+const CUSTOM_COLLECTOR_VALUE = '__custom__';
+
 function inferSelectedCollectorId(
   draftPaymentInstructions: string | undefined,
   organizers: readonly OrganizerConfig[],
@@ -74,6 +76,15 @@ function inferSelectedCollectorId(
     if (matched) {
       return matched.playerId;
     }
+    const defaultOrg = organizers.find((organizer) => organizer.playerId === defaultCollectorId);
+    if (
+      defaultOrg &&
+      renderPaymentInstructions(template, defaultOrg.zelle, fallbackInstructions) ===
+        draftPaymentInstructions
+    ) {
+      return defaultOrg.playerId;
+    }
+    return CUSTOM_COLLECTOR_VALUE;
   }
   return defaultCollectorId;
 }
@@ -146,6 +157,7 @@ export function PublishPreviewSection({
   }, [poll.id, poll.draftPaymentInstructions, defaultInstructions]);
 
   useEffect(() => {
+    if (instructionsFocusedRef.current) return;
     const defaultId = defaultCollector?.playerId ?? '';
     const pollChanged = lastPollIdRef.current !== poll.id;
     lastPollIdRef.current = poll.id;
@@ -153,8 +165,18 @@ export function PublishPreviewSection({
       if (poll.draftPaymentInstructions === undefined) {
         return defaultId;
       }
-      if (!pollChanged && prev && organizers.some((org) => org.playerId === prev)) {
-        return prev;
+      if (!pollChanged && prev && prev !== CUSTOM_COLLECTOR_VALUE) {
+        const prevOrg = organizers.find((org) => org.playerId === prev);
+        if (
+          prevOrg &&
+          renderPaymentInstructions(
+            paymentTemplate,
+            prevOrg.zelle,
+            settings.paymentInstructions,
+          ) === poll.draftPaymentInstructions
+        ) {
+          return prev;
+        }
       }
       return inferSelectedCollectorId(
         poll.draftPaymentInstructions,
@@ -249,6 +271,10 @@ export function PublishPreviewSection({
   };
 
   const handleCollectorChange = (nextCollectorId: string) => {
+    if (nextCollectorId === CUSTOM_COLLECTOR_VALUE) {
+      setSelectedCollectorId(CUSTOM_COLLECTOR_VALUE);
+      return;
+    }
     setSelectedCollectorId(nextCollectorId);
     const chosen = organizers.find((organizer) => organizer.playerId === nextCollectorId);
     const nextInstructions = renderPaymentInstructions(
@@ -265,6 +291,15 @@ export function PublishPreviewSection({
 
   const handleInstructionsChange = (value: string) => {
     setDraftInstructions(value);
+    setSelectedCollectorId(
+      inferSelectedCollectorId(
+        value,
+        organizers,
+        paymentTemplate,
+        settings.paymentInstructions,
+        defaultCollector?.playerId ?? '',
+      ),
+    );
   };
 
   const handleInstructionsBlur = () => {
@@ -407,6 +442,9 @@ export function PublishPreviewSection({
                   {organizer.zelle ? ` (${organizer.zelle})` : ' (no Zelle — fallback)'}
                 </option>
               ))}
+              {selectedCollectorId === CUSTOM_COLLECTOR_VALUE && (
+                <option value={CUSTOM_COLLECTOR_VALUE}>Custom instructions</option>
+              )}
             </select>
           </div>
         )}

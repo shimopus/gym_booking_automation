@@ -1,6 +1,6 @@
 import type { RuntimeAdapters } from '../adapters/types';
 import { deleteLegacyPollMirror } from '../legacyBridge';
-import type { V2Poll } from '../types';
+import type { Player, V2Poll } from '../types';
 import { stopAndSnapshotPoll, type VoteSyncController } from './voteSync';
 
 export type ArchivePollResult =
@@ -11,6 +11,8 @@ export interface ArchivePollOptions {
   syncController?: VoteSyncController;
   knownPolls?: readonly V2Poll[];
   now?: () => number;
+  directoryPlayers?: readonly Player[];
+  getDirectoryPlayers?: () => readonly Player[];
 }
 
 export type PermanentDeletePollResult =
@@ -56,6 +58,8 @@ export async function archivePoll(
       syncController: options?.syncController,
       knownPolls: options?.knownPolls,
       now,
+      directoryPlayers: options?.directoryPlayers,
+      getDirectoryPlayers: options?.getDirectoryPlayers,
     });
     if (!stopResult.ok) {
       return { ok: false, error: stopResult.error };

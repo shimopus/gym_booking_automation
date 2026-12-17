@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -21,6 +21,7 @@ import {
 import { isRealTelegramUserId } from '../domain/telegramFormatter';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { OrganizerConfig, Player, SavedChat, V2AppSettings } from '../types';
+import { ConfirmModal } from './ConfirmModal';
 import { PlayerPicker, type PlayerPickerOption } from './PlayerPicker';
 
 export interface SettingsModalProps {
@@ -98,10 +99,33 @@ export function SettingsModal({
   });
   const [organizerError, setOrganizerError] = useState<string | null>(null);
 
-  const selectedOrganizerIds = useMemo(
-    () => new Set(organizers.map((org) => org.playerId)),
-    [organizers],
-  );
+  const selectedOrganizerIds = useMemo(() => {
+    const excluded = new Set<string>(organizers.map((org) => org.playerId));
+    const orgTelegramIds = new Set<number>(
+      organizers
+        .map((org) => org.telegramUserId)
+        .filter((id): id is number => isRealTelegramUserId(id)),
+    );
+    const orgHandles = new Set<string>(
+      organizers
+        .map((org) => (org.username ? normalizeHandle(org.username) : ''))
+        .filter(Boolean),
+    );
+    for (const player of directoryPlayers) {
+      if (
+        isRealTelegramUserId(player.telegramUserId) &&
+        orgTelegramIds.has(player.telegramUserId)
+      ) {
+        excluded.add(player.id);
+        continue;
+      }
+      const normalized = player.username ? normalizeHandle(player.username) : '';
+      if (normalized && orgHandles.has(normalized)) {
+        excluded.add(player.id);
+      }
+    }
+    return excluded;
+  }, [directoryPlayers, organizers]);
 
   const [defaultPollQuestion, setDefaultPollQuestion] = useState(
     initialSettings.defaultPollQuestion,
@@ -109,8 +133,116 @@ export function SettingsModal({
 
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
-  useEscapeKey(onClose, !isSaving);
+  const initialSnapshotRef = useRef({
+    botToken: initialBotToken,
+    savedChats: initialSettings.savedChats.map((chat) => ({ ...chat })),
+    activeChatId: initialSettings.activeChatId,
+    hourlyRateInput: String(initialSettings.defaultHourlyRate),
+    courts: [...initialSettings.courts],
+    paymentSummaryTitle: initialSettings.paymentSummaryTitle,
+    paymentInstructions: initialSettings.paymentInstructions,
+    paymentInstructionsTemplate:
+      initialSettings.paymentInstructionsTemplate ?? DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE,
+    organizers: normalizeOrganizers(initialSettings.organizers ?? []),
+    defaultCollectorPlayerId: initialSettings.defaultCollectorPlayerId ?? '',
+    legacyHandles: (() => {
+      const coveredHandles = new Set(
+        normalizeOrganizers(initialSettings.organizers ?? [])
+          .map((org) => (org.username ? normalizeHandle(org.username) : ''))
+          .filter(Boolean),
+      );
+      return normalizeHandles(initialSettings.organizerHandles).filter(
+        (handle) => !coveredHandles.has(handle),
+      );
+    })(),
+    defaultPollQuestion: initialSettings.defaultPollQuestion,
+  });
+
+  const isDirty = useMemo(() => {
+    const base = initialSnapshotRef.current;
+    if (
+      botToken !== base.botToken ||
+      activeChatId !== base.activeChatId ||
+      hourlyRateInput !== base.hourlyRateInput ||
+      paymentSummaryTitle !== base.paymentSummaryTitle ||
+      paymentInstructions !== base.paymentInstructions ||
+      paymentInstructionsTemplate !== base.paymentInstructionsTemplate ||
+      defaultCollectorPlayerId !== base.defaultCollectorPlayerId ||
+      defaultPollQuestion !== base.defaultPollQuestion ||
+      newChatLabel.trim() !== '' ||
+      newChatId.trim() !== '' ||
+      newCourt.trim() !== ''
+    ) {
+      return true;
+    }
+    if (
+      savedChats.length !== base.savedChats.length ||
+      savedChats.some(
+        (chat, idx) =>
+          chat.id !== base.savedChats[idx]?.id || chat.label !== base.savedChats[idx]?.label,
+      )
+    ) {
+      return true;
+    }
+    if (
+      courts.length !== base.courts.length ||
+      courts.some((court, idx) => court !== base.courts[idx])
+    ) {
+      return true;
+    }
+    if (
+      legacyHandles.length !== base.legacyHandles.length ||
+      legacyHandles.some((handle, idx) => handle !== base.legacyHandles[idx])
+    ) {
+      return true;
+    }
+    if (
+      organizers.length !== base.organizers.length ||
+      organizers.some((org, idx) => {
+        const b = base.organizers[idx];
+        return (
+          !b ||
+          org.playerId !== b.playerId ||
+          org.name !== b.name ||
+          org.username !== b.username ||
+          org.telegramUserId !== b.telegramUserId ||
+          (org.zelle ?? '') !== (b.zelle ?? '')
+        );
+      })
+    ) {
+      return true;
+    }
+    return false;
+  }, [
+    activeChatId,
+    botToken,
+    courts,
+    defaultCollectorPlayerId,
+    defaultPollQuestion,
+    hourlyRateInput,
+    legacyHandles,
+    newChatId,
+    newChatLabel,
+    newCourt,
+    organizers,
+    paymentInstructions,
+    paymentInstructionsTemplate,
+    paymentSummaryTitle,
+    savedChats,
+  ]);
+
+  const requestClose = () => {
+    if (isSaving) return;
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    onClose();
+  };
+
+  useEscapeKey(requestClose, !isSaving && !confirmDiscardOpen);
 
   const handleAddChat = () => {
     setChatError(null);
@@ -179,24 +311,48 @@ export function SettingsModal({
     setCourts((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  const handleAddOrganizerPlayer = (player: PlayerPickerOption) => {
+  const handleAddOrganizerPlayer = (player: PlayerPickerOption): boolean => {
     setOrganizerError(null);
     const nextOrganizer = playerToOrganizerConfig(player);
-    if (organizers.some((org) => org.playerId === nextOrganizer.playerId)) {
+    const nextNormalizedHandle = nextOrganizer.username
+      ? normalizeHandle(nextOrganizer.username)
+      : '';
+    const duplicate = organizers.find((org) => {
+      if (org.playerId === nextOrganizer.playerId) return true;
+      if (
+        isRealTelegramUserId(nextOrganizer.telegramUserId) &&
+        isRealTelegramUserId(org.telegramUserId) &&
+        org.telegramUserId === nextOrganizer.telegramUserId
+      ) {
+        return true;
+      }
+      if (
+        nextNormalizedHandle &&
+        org.username &&
+        normalizeHandle(org.username) === nextNormalizedHandle
+      ) {
+        return true;
+      }
+      return false;
+    });
+    if (duplicate) {
       setOrganizerError(`${nextOrganizer.name} is already an Organizer.`);
-      return;
+      return false;
     }
     setOrganizers((prev) => [...prev, nextOrganizer]);
-    if (nextOrganizer.username) {
-      const normalized = normalizeHandle(nextOrganizer.username);
-      setLegacyHandles((prev) => prev.filter((handle) => handle !== normalized));
+    if (nextNormalizedHandle) {
+      setLegacyHandles((prev) => prev.filter((handle) => handle !== nextNormalizedHandle));
     }
+    return true;
   };
 
   const handleCreateAndAddOrganizer = async (input: CreateManualPlayerInput) => {
     setOrganizerError(null);
     const createdPlayer = await onCreateManualPlayer(input);
-    handleAddOrganizerPlayer(createdPlayer);
+    const added = handleAddOrganizerPlayer(createdPlayer);
+    if (!added) {
+      throw new Error(`${createdPlayer.name} is already an Organizer.`);
+    }
   };
 
   const handleRemoveOrganizer = (playerId: string) => {
@@ -230,7 +386,10 @@ export function SettingsModal({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSaving) return;
     setFormError(null);
+    setChatError(null);
+    setCourtError(null);
 
     const parsedRate = Number(hourlyRateInput);
     if (hourlyRateInput.trim() === '' || !Number.isFinite(parsedRate) || parsedRate < 0) {
@@ -242,12 +401,51 @@ export function SettingsModal({
       id: chat.id.trim(),
       label: chat.label.trim() || chat.id.trim(),
     }));
+    let pendingActiveChatId = activeChatId;
+
+    const trimmedNewChatId = newChatId.trim();
+    const trimmedNewChatLabel = newChatLabel.trim();
+    if (trimmedNewChatId) {
+      if (cleanedChats.some((chat) => chat.id === trimmedNewChatId)) {
+        const msg = `Chat ID ${trimmedNewChatId} is already in Saved Target Group Chats.`;
+        setChatError(msg);
+        setFormError(msg);
+        return;
+      }
+      cleanedChats.push({
+        id: trimmedNewChatId,
+        label: trimmedNewChatLabel || trimmedNewChatId,
+      });
+      if (!pendingActiveChatId) {
+        pendingActiveChatId = trimmedNewChatId;
+      }
+    } else if (trimmedNewChatLabel) {
+      const msg =
+        'Enter a Telegram chat ID for the typed chat label (or clear it) before saving.';
+      setChatError(msg);
+      setFormError(msg);
+      return;
+    }
+
+    const cleanedCourts = courts
+      .map((court) => court.trim())
+      .filter((court) => court.length > 0);
+    const trimmedNewCourt = newCourt.trim();
+    if (trimmedNewCourt) {
+      if (cleanedCourts.some((court) => court.toLowerCase() === trimmedNewCourt.toLowerCase())) {
+        const msg = `Court "${trimmedNewCourt}" is already in the list.`;
+        setCourtError(msg);
+        setFormError(msg);
+        return;
+      }
+      cleanedCourts.push(trimmedNewCourt);
+    }
 
     const resolvedActiveChatId =
       cleanedChats.length === 0
         ? ''
-        : cleanedChats.some((chat) => chat.id === activeChatId)
-          ? activeChatId
+        : cleanedChats.some((chat) => chat.id === pendingActiveChatId)
+          ? pendingActiveChatId
           : cleanedChats[0].id;
 
     const normalizedOrganizers = normalizeOrganizers(organizers);
@@ -261,7 +459,7 @@ export function SettingsModal({
       savedChats: cleanedChats,
       activeChatId: resolvedActiveChatId,
       defaultHourlyRate: parsedRate,
-      courts: courts.map((court) => court.trim()).filter((court) => court.length > 0),
+      courts: cleanedCourts,
       paymentSummaryTitle: paymentSummaryTitle.trim(),
       paymentInstructions: paymentInstructions.trim(),
       paymentInstructionsTemplate: paymentInstructionsTemplate.trim(),
@@ -285,43 +483,53 @@ export function SettingsModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="v2-settings-title"
-      onClick={(event) => {
-        if (event.target === event.currentTarget && !isSaving) {
-          onClose();
-        }
-      }}
-      className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-    >
-      <div className="bg-white rounded-2xl shadow-2xl border border-neutral-200 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-200 bg-white">
-          <div>
-            <h2 id="v2-settings-title" className="text-lg font-bold text-neutral-900">
-              Settings
-            </h2>
-            <p className="text-xs text-neutral-500 mt-0.5">
-              Manage Telegram connection, target chats, courts, pricing, and payment defaults.
-            </p>
+    <>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="v2-settings-title"
+        onClick={(event) => {
+          if (event.target === event.currentTarget && !isSaving && !confirmDiscardOpen) {
+            requestClose();
+          }
+        }}
+        className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+      >
+        <div className="bg-white rounded-2xl shadow-2xl border border-neutral-200 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-200 bg-white">
+            <div>
+              <h2 id="v2-settings-title" className="text-lg font-bold text-neutral-900">
+                Settings
+              </h2>
+              <p className="text-xs text-neutral-500 mt-0.5">
+                Manage Telegram connection, target chats, courts, pricing, and payment defaults.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={requestClose}
+              aria-label="Close settings"
+              className="p-2 rounded-xl text-neutral-500 hover:bg-neutral-100 disabled:opacity-50 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            disabled={isSaving}
-            onClick={onClose}
-            aria-label="Close settings"
-            className="p-2 rounded-xl text-neutral-500 hover:bg-neutral-100 disabled:opacity-50 transition-colors"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
 
-        <form
-          noValidate
-          onSubmit={(event) => void handleSubmit(event)}
-          className="flex flex-col flex-1 min-h-0"
-        >
+          <form
+            noValidate
+            onKeyDown={(event) => {
+              if (
+                event.key === 'Enter' &&
+                event.target instanceof HTMLInputElement &&
+                event.target.type !== 'submit'
+              ) {
+                event.preventDefault();
+              }
+            }}
+            onSubmit={(event) => void handleSubmit(event)}
+            className="flex flex-col flex-1 min-h-0"
+          >
           <div className="flex-1 overflow-y-auto p-6 space-y-6 bg-neutral-50/50">
             {/* Telegram Bot Token */}
             <section className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-4 shadow-xs">
@@ -532,7 +740,7 @@ export function SettingsModal({
                   <ul aria-label="Court list" className="space-y-1.5">
                     {courts.map((court, index) => (
                       <li
-                        key={`${court}-${index}`}
+                        key={court}
                         data-court={court}
                         className="flex items-center justify-between px-3 py-2 rounded-xl bg-neutral-50/70 border border-neutral-200"
                       >
@@ -792,7 +1000,9 @@ export function SettingsModal({
                 <PlayerPicker
                   directoryPlayers={directoryPlayers}
                   excludePlayerIds={selectedOrganizerIds}
-                  onSelectPlayer={handleAddOrganizerPlayer}
+                  onSelectPlayer={(player) => {
+                    handleAddOrganizerPlayer(player);
+                  }}
                   onCreateManualPlayer={handleCreateAndAddOrganizer}
                   searchPlaceholder="Search Players by name, @handle, or Telegram ID..."
                   submitLabel="Add Organizer"
@@ -815,7 +1025,7 @@ export function SettingsModal({
               <button
                 type="button"
                 disabled={isSaving}
-                onClick={onClose}
+                onClick={requestClose}
                 className="px-4 py-2 text-sm font-medium text-neutral-700 bg-white border border-neutral-200 rounded-xl hover:bg-neutral-50 disabled:opacity-50 transition-colors"
               >
                 Cancel
@@ -837,5 +1047,26 @@ export function SettingsModal({
         </form>
       </div>
     </div>
+
+      {confirmDiscardOpen && (
+        <ConfirmModal
+          title="Discard Unsaved Changes?"
+          description={
+            <p>
+              You have unsaved Settings changes. Closing now will discard those edits without
+              saving.
+            </p>
+          }
+          confirmLabel="Discard Changes"
+          cancelLabel="Keep Editing"
+          tone="amber"
+          onConfirm={() => {
+            setConfirmDiscardOpen(false);
+            onClose();
+          }}
+          onClose={() => setConfirmDiscardOpen(false)}
+        />
+      )}
+    </>
   );
 }

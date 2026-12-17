@@ -52,7 +52,10 @@ import {
   unarchivePoll,
 } from './domain/pollArchive';
 import { publishPoll, type PublishPollResult } from './domain/publishPoll';
-import { resolveV2Settings } from './domain/settings';
+import {
+  reconcileSettingsWithPlayerMutation,
+  resolveV2Settings,
+} from './domain/settings';
 import {
   createVoteSyncController,
   snapshotPollAsStopped,
@@ -75,6 +78,8 @@ import type {
 } from './types';
 
 const AUTO_REFRESH_INTERVAL_MS = 30_000;
+const MAX_VOTER_RECONCILE_RETRIES = 5;
+const VOTER_RECONCILE_RETRY_BASE_MS = 1000;
 
 export interface V2AppProps {
   adapters: RuntimeAdapters;
@@ -131,6 +136,10 @@ function V2Workspace({
   const seenRawUpdateIdsRef = useRef<Set<number>>(new Set());
   const initializedRawUpdatePollsRef = useRef<Set<string>>(new Set());
   const pendingVoterUpdatesRef = useRef<TelegramUpdate[]>([]);
+  const reconcileRetryTimerRef = useRef<number | null>(null);
+  const reconcileRetryCountRef = useRef(0);
+  const settingsLoadedRef = useRef(false);
+  settingsLoadedRef.current = settingsLoaded;
 
   const enqueueNewVoterUpdates = useCallback((updates: readonly TelegramUpdate[]) => {
     let added = false;
@@ -142,6 +151,11 @@ function V2Workspace({
       added = true;
     }
     if (added && isMountedRef.current) {
+      reconcileRetryCountRef.current = 0;
+      if (reconcileRetryTimerRef.current !== null) {
+        window.clearTimeout(reconcileRetryTimerRef.current);
+        reconcileRetryTimerRef.current = null;
+      }
       setReconcileTick((prev) => prev + 1);
     }
   }, []);
@@ -150,6 +164,7 @@ function V2Workspace({
     () =>
       createVoteSyncController(adapters, {
         onPollAnswerUpdates: enqueueNewVoterUpdates,
+        getDirectoryPlayers: () => playersRef.current,
       }),
     [adapters, enqueueNewVoterUpdates],
   );
@@ -158,6 +173,10 @@ function V2Workspace({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (reconcileRetryTimerRef.current !== null) {
+        window.clearTimeout(reconcileRetryTimerRef.current);
+        reconcileRetryTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -190,6 +209,23 @@ function V2Workspace({
   }, [adapters]);
 
   const effectiveSettings = resolveV2Settings(appSettings);
+  const effectiveSettingsRef = useRef<V2AppSettings>(effectiveSettings);
+  effectiveSettingsRef.current = effectiveSettings;
+
+  const reconcileSettingsAfterPlayerMutation = useCallback(
+    async (upserts: readonly Player[], deleteIds: readonly string[]) => {
+      if (!settingsLoadedRef.current) return;
+      const nextSettings = reconcileSettingsWithPlayerMutation(
+        effectiveSettingsRef.current,
+        upserts,
+        deleteIds,
+      );
+      if (nextSettings) {
+        await adapters.store.saveV2Settings(nextSettings);
+      }
+    },
+    [adapters.store],
+  );
   const areSettingsReady = settingsLoaded && telegramLoaded;
   const hasBotToken = Boolean(telegramSettings?.tgBotToken?.trim());
   const activePolls = useMemo(() => polls.filter((poll) => !poll.archived), [polls]);
@@ -247,10 +283,12 @@ function V2Workspace({
   const projectionsByPollId = useMemo<Record<string, PollVoteProjection>>(() => {
     const map: Record<string, PollVoteProjection> = {};
     for (const poll of polls) {
-      map[poll.id] = projectPollVotes(poll, rawUpdatesByPoll[poll.id] ?? []);
+      map[poll.id] = projectPollVotes(poll, rawUpdatesByPoll[poll.id] ?? [], {
+        directoryPlayers: players,
+      });
     }
     return map;
-  }, [polls, rawUpdatesByPoll]);
+  }, [polls, rawUpdatesByPoll, players]);
 
   // Auto-upsert genuinely NEW Telegram poll voters into the Central Player Directory (`v2Players`)
   // and automatically merge matching manual Player @handles without duplicates.
@@ -278,13 +316,46 @@ function V2Workspace({
     }
 
     reconcilingPlayersRef.current = true;
-    void reconcileTelegramVotersToStore(adapters.store, players, candidates).finally(() => {
-      reconcilingPlayersRef.current = false;
-      if (pendingVoterUpdatesRef.current.length > 0 && isMountedRef.current) {
-        setReconcileTick((prev) => prev + 1);
-      }
-    });
-  }, [adapters.store, players, playersLoaded, reconcileTick]);
+    void reconcileTelegramVotersToStore(adapters.store, players, candidates)
+      .then(async (executedPlan) => {
+        reconcileRetryCountRef.current = 0;
+        if (executedPlan.upserts.length > 0 || executedPlan.deleteIds.length > 0) {
+          await reconcileSettingsAfterPlayerMutation(
+            executedPlan.upserts,
+            executedPlan.deleteIds,
+          );
+        }
+        if (pendingVoterUpdatesRef.current.length > 0 && isMountedRef.current) {
+          setReconcileTick((prev) => prev + 1);
+        }
+      })
+      .catch(() => {
+        pendingVoterUpdatesRef.current = [
+          ...queuedUpdates,
+          ...pendingVoterUpdatesRef.current,
+        ];
+        reconcileRetryCountRef.current += 1;
+        if (
+          isMountedRef.current &&
+          reconcileRetryCountRef.current <= MAX_VOTER_RECONCILE_RETRIES &&
+          reconcileRetryTimerRef.current === null
+        ) {
+          const delayMs = Math.min(
+            10_000,
+            VOTER_RECONCILE_RETRY_BASE_MS * 2 ** (reconcileRetryCountRef.current - 1),
+          );
+          reconcileRetryTimerRef.current = window.setTimeout(() => {
+            reconcileRetryTimerRef.current = null;
+            if (isMountedRef.current) {
+              setReconcileTick((prev) => prev + 1);
+            }
+          }, delayMs);
+        }
+      })
+      .finally(() => {
+        reconcilingPlayersRef.current = false;
+      });
+  }, [adapters.store, players, playersLoaded, reconcileSettingsAfterPlayerMutation, reconcileTick]);
 
   // If a Live poll's rawUpdates already contain an external poll.is_closed event, auto-freeze it.
   useEffect(() => {
@@ -295,7 +366,9 @@ function V2Workspace({
       if (autoClosingPollIdsRef.current.has(poll.id)) continue;
 
       autoClosingPollIdsRef.current.add(poll.id);
-      void snapshotPollAsStopped(adapters, poll).finally(() => {
+      void snapshotPollAsStopped(adapters, poll, {
+        getDirectoryPlayers: () => playersRef.current,
+      }).finally(() => {
         autoClosingPollIdsRef.current.delete(poll.id);
       });
     }
@@ -360,6 +433,7 @@ function V2Workspace({
       return stopAndSnapshotPoll(adapters, poll, {
         syncController,
         knownPolls: pollsRef.current,
+        getDirectoryPlayers: () => playersRef.current,
       });
     },
     [adapters, syncController],
@@ -390,10 +464,11 @@ function V2Workspace({
           upsert: result.player,
           deleteIds: result.deleteIds,
         });
+        await reconcileSettingsAfterPlayerMutation([result.player], result.deleteIds);
       }
       return result.player;
     },
-    [adapters.store],
+    [adapters.store, reconcileSettingsAfterPlayerMutation],
   );
 
   const handleCreateDirectoryPlayer = useCallback(
@@ -404,17 +479,19 @@ function V2Workspace({
           upsert: result.player,
           deleteIds: result.deleteIds,
         });
+        await reconcileSettingsAfterPlayerMutation([result.player], result.deleteIds);
       }
       return result;
     },
-    [adapters.store],
+    [adapters.store, reconcileSettingsAfterPlayerMutation],
   );
 
   const handleApplyPlayerMutation = useCallback(
     async (plan: PlayerDirectoryMutationPlan): Promise<void> => {
       await applyPlayerMutationPlan(adapters.store, plan);
+      await reconcileSettingsAfterPlayerMutation([plan.upsert], plan.deleteIds);
     },
-    [adapters.store],
+    [adapters.store, reconcileSettingsAfterPlayerMutation],
   );
 
   const handleDeleteDirectoryPlayer = useCallback(
@@ -455,6 +532,7 @@ function V2Workspace({
         const result = await archivePoll(adapters, pendingAction.poll, {
           syncController,
           knownPolls: pollsRef.current,
+          getDirectoryPlayers: () => playersRef.current,
         });
         if (!result.ok) {
           setConfirmActionError(result.error);
