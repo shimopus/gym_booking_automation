@@ -22,6 +22,10 @@ import type { PaymentSummaryState, V2Poll } from '../types';
 import { PollStageBadge } from './ActivePollsTab';
 import { ConfirmModal } from './ConfirmModal';
 import { FallbackOptionSection } from './FallbackOptionCard';
+import {
+  PostStopRosterBreakdown,
+  PublishedLineupsSection,
+} from './PaymentTrackerView';
 
 export interface PollDetailModalProps {
   poll: V2Poll;
@@ -30,6 +34,7 @@ export interface PollDetailModalProps {
   isRefreshing: boolean;
   syncError?: string | null;
   unarchiveError?: string | null;
+  isPublishing?: boolean;
   onRefresh: () => void;
   onStopPoll: (poll: V2Poll) => Promise<StopAndSnapshotPollResult>;
   onClose: () => void;
@@ -257,6 +262,7 @@ export function PollDetailModal({
   isRefreshing,
   syncError,
   unarchiveError,
+  isPublishing = false,
   onRefresh,
   onStopPoll,
   onClose,
@@ -267,13 +273,14 @@ export function PollDetailModal({
   const [isStopping, setIsStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
   const [confirmStopOpen, setConfirmStopOpen] = useState(false);
+  const isBusy = isStopping || isPublishing;
 
   useEffect(() => {
     setStopError(null);
     setConfirmStopOpen(false);
   }, [poll.id, poll.stage]);
 
-  useEscapeKey(onClose, !isStopping && !confirmStopOpen);
+  useEscapeKey(onClose, !isBusy && !confirmStopOpen);
 
   const handleConfirmStop = async () => {
     setStopError(null);
@@ -302,7 +309,7 @@ export function PollDetailModal({
         aria-label={poll.question}
         className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
         onClick={() => {
-          if (!isStopping && !confirmStopOpen) onClose();
+          if (!isBusy && !confirmStopOpen) onClose();
         }}
       >
         <div
@@ -361,10 +368,10 @@ export function PollDetailModal({
               <button
                 type="button"
                 onClick={onClose}
-                disabled={isStopping}
+                disabled={isBusy}
                 aria-label="Close"
                 title="Close"
-                className="p-2 rounded-full text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 transition-colors disabled:opacity-50"
+                className="p-2 rounded-full text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -425,60 +432,44 @@ export function PollDetailModal({
                 </p>
               </div>
 
-              {poll.stage === 'finalized' && poll.paymentSummary && (
-                <ArchivedPaymentSummarySnapshot summary={poll.paymentSummary} />
-              )}
+              {poll.stage === 'finalized' ? (
+                <>
+                  {poll.paymentSummary && (
+                    <ArchivedPaymentSummarySnapshot summary={poll.paymentSummary} />
+                  )}
 
-              <div className="space-y-3">
-                <div className="flex items-center gap-2">
-                  <span className="w-1.5 h-4 bg-neutral-400 rounded-full" />
-                  <h3 className="text-xs font-bold text-neutral-900 uppercase tracking-wider">
-                    {poll.stage === 'finalized'
-                      ? 'Original Poll Breakdown'
-                      : 'Frozen Session Votes'}
-                  </h3>
-                </div>
+                  <PublishedLineupsSection poll={poll} />
+                  <PostStopRosterBreakdown poll={poll} defaultExpanded={true} />
+                </>
+              ) : (
+                <>
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2">
+                      <span className="w-1.5 h-4 bg-neutral-400 rounded-full" />
+                      <h3 className="text-xs font-bold text-neutral-900 uppercase tracking-wider">
+                        Frozen Session Votes
+                      </h3>
+                    </div>
 
-                <div className="space-y-3">
-                  {sessionOptions.map((option) => (
-                    <SessionVotesCard
-                      key={option.optionIndex}
-                      option={option}
-                      testIdPrefix="archived-session"
-                    />
-                  ))}
-                </div>
-              </div>
-
-              {poll.stage !== 'finalized' && <LiveCostEstimatesSection projection={projection} />}
-
-              {poll.publishedLineups && poll.publishedLineups.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2">
-                    <span className="w-1.5 h-4 bg-emerald-500 rounded-full" />
-                    <h3 className="text-xs font-bold text-neutral-700 uppercase tracking-wider">
-                      Published Lineups ({poll.publishedLineups.length})
-                    </h3>
+                    <div className="space-y-3">
+                      {sessionOptions.map((option) => (
+                        <SessionVotesCard
+                          key={option.optionIndex}
+                          option={option}
+                          testIdPrefix="archived-session"
+                        />
+                      ))}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {poll.publishedLineups.map((lineup) => (
-                      <span
-                        key={lineup.optionIndex}
-                        className="inline-flex items-center gap-1.5 text-xs bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-1 rounded-lg"
-                      >
-                        <Check className="w-3 h-3 text-emerald-600" />
-                        {poll.options[lineup.optionIndex]?.text ??
-                          `Session #${lineup.optionIndex + 1}`}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
 
-              <FallbackOptionSection
-                fallbackOptions={fallbackOptions}
-                description="Shown for context only — not priced and excluded from Rosters, Lineups, and cost splits."
-              />
+                  <LiveCostEstimatesSection projection={projection} />
+                  <PublishedLineupsSection poll={poll} />
+                  <FallbackOptionSection
+                    fallbackOptions={fallbackOptions}
+                    description="Shown for context only — not priced and excluded from Rosters, Lineups, and cost splits."
+                  />
+                </>
+              )}
             </>
           ) : (
             <>

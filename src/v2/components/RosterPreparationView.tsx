@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   DollarSign,
+  Lock,
   Plus,
   UserPlus,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ import { PlayerPicker, type PlayerPickerOption } from './PlayerPicker';
 export interface RosterPreparationViewProps {
   poll: V2Poll;
   directoryPlayers: readonly Player[];
+  isPublishing?: boolean;
   onUpdatePoll: (updater: (current: V2Poll) => V2Poll) => Promise<void>;
   onCreateManualPlayer: (input: CreateManualPlayerInput) => Promise<Player>;
   /** Slot for Ticket #9 (Live Lineup & Payment Previews + Publish & Finalize controls). */
@@ -203,6 +205,8 @@ interface SessionRosterCardProps {
   poll: V2Poll;
   session: CalculatedSessionRoster;
   directoryPlayers: readonly Player[];
+  isPublishing: boolean;
+  isLineupSent: boolean;
   isPickerOpen: boolean;
   onTogglePicker: () => void;
   onToggleIncluded: () => void;
@@ -217,6 +221,8 @@ function SessionRosterCard({
   poll,
   session,
   directoryPlayers,
+  isPublishing,
+  isLineupSent,
   isPickerOpen,
   onTogglePicker,
   onToggleIncluded,
@@ -226,6 +232,7 @@ function SessionRosterCard({
   onAddExistingPlayer,
   onAddManualPlayer,
 }: SessionRosterCardProps) {
+  const isLocked = isPublishing || isLineupSent;
   const otherSessionVoters = useMemo<PlayerPickerOption[]>(() => {
     return getOtherSessionVotersForOption(poll, session.optionIndex).map((entry) => ({
       id: entry.playerId,
@@ -254,13 +261,20 @@ function SessionRosterCard({
     >
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
         <div className="flex items-start gap-2.5 min-w-0">
-          <label className="mt-0.5 inline-flex items-center cursor-pointer">
+          <label
+            className={`mt-0.5 inline-flex items-center ${
+              isLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+            }`}
+          >
             <input
               type="checkbox"
               checked={session.isIncluded}
-              onChange={onToggleIncluded}
+              disabled={isLocked}
+              onChange={() => {
+                if (!isLocked) onToggleIncluded();
+              }}
               aria-label={`Include session ${session.text}`}
-              className="w-4 h-4 rounded border-neutral-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+              className="w-4 h-4 rounded border-neutral-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
             />
           </label>
 
@@ -282,6 +296,12 @@ function SessionRosterCard({
               >
                 {session.isIncluded ? 'Included' : 'Excluded'}
               </span>
+              {isLineupSent && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
+                  <Lock className="w-2.5 h-2.5" />
+                  Lineup Sent · Locked
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
@@ -289,7 +309,7 @@ function SessionRosterCard({
                 optionIndex={session.optionIndex}
                 sessionText={session.text}
                 courtPrice={session.courtPrice}
-                disabled={!session.isIncluded}
+                disabled={!session.isIncluded || isLocked}
                 onChangePrice={onChangeCourtPrice}
               />
 
@@ -326,12 +346,17 @@ function SessionRosterCard({
 
           <button
             type="button"
+            disabled={isLocked}
             onClick={onTogglePicker}
             aria-label={`Add Player to ${session.text}`}
-            aria-expanded={isPickerOpen}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-indigo-700 bg-white border border-indigo-200 rounded-lg hover:bg-indigo-50 transition-colors"
+            aria-expanded={isPickerOpen && !isLocked}
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-indigo-700 bg-white border border-indigo-200 rounded-lg hover:bg-indigo-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {isPickerOpen ? <Plus className="w-3.5 h-3.5 rotate-45" /> : <UserPlus className="w-3.5 h-3.5" />}
+            {isPickerOpen && !isLocked ? (
+              <Plus className="w-3.5 h-3.5 rotate-45" />
+            ) : (
+              <UserPlus className="w-3.5 h-3.5" />
+            )}
             Add Player
           </button>
         </div>
@@ -360,6 +385,7 @@ function SessionRosterCard({
               >
                 <button
                   type="button"
+                  disabled={isLocked}
                   onClick={() => onTogglePlayerSelected(player.playerId)}
                   aria-pressed={player.selected}
                   aria-label={
@@ -367,8 +393,14 @@ function SessionRosterCard({
                       ? `Unselect ${player.name} from ${session.text}`
                       : `Select ${player.name} for ${session.text}`
                   }
-                  className="inline-flex items-center gap-1.5 text-left focus:outline-none"
-                  title={player.selected ? 'Click to unselect from Roster' : 'Click to re-select'}
+                  className="inline-flex items-center gap-1.5 text-left focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  title={
+                    isLocked
+                      ? 'Roster locked'
+                      : player.selected
+                        ? 'Click to unselect from Roster'
+                        : 'Click to re-select'
+                  }
                 >
                   <span
                     className={`inline-flex items-center justify-center w-4 h-4 rounded-md text-[10px] font-bold ${
@@ -395,7 +427,7 @@ function SessionRosterCard({
                 <div className="inline-flex items-center border-l border-current/15 pl-1 ml-0.5 gap-0.5">
                   <button
                     type="button"
-                    disabled={index === 0}
+                    disabled={isLocked || index === 0}
                     onClick={() => onReorderPlayer(player.playerId, 'up')}
                     aria-label={`Move ${player.name} earlier in ${session.text}`}
                     title="Move earlier"
@@ -405,7 +437,7 @@ function SessionRosterCard({
                   </button>
                   <button
                     type="button"
-                    disabled={index === session.players.length - 1}
+                    disabled={isLocked || index === session.players.length - 1}
                     onClick={() => onReorderPlayer(player.playerId, 'down')}
                     aria-label={`Move ${player.name} later in ${session.text}`}
                     title="Move later"
@@ -420,7 +452,7 @@ function SessionRosterCard({
         </div>
       )}
 
-      {isPickerOpen && (
+      {isPickerOpen && !isLocked && (
         <PlayerPicker
           directoryPlayers={directoryPlayers}
           otherSessionVoters={otherSessionVoters}
@@ -437,6 +469,7 @@ function SessionRosterCard({
 export function RosterPreparationView({
   poll,
   directoryPlayers,
+  isPublishing = false,
   onUpdatePoll,
   onCreateManualPlayer,
   renderPublishSection,
@@ -445,8 +478,22 @@ export function RosterPreparationView({
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const calculation = useMemo(() => calculatePollRoster(poll), [poll]);
+  const publishedOptionIndices = useMemo(
+    () => new Set((poll.publishedLineups ?? []).map((lineup) => lineup.optionIndex)),
+    [poll.publishedLineups],
+  );
+
+  useEffect(() => {
+    if (
+      openPickerOptionIndex !== null &&
+      (isPublishing || publishedOptionIndices.has(openPickerOptionIndex))
+    ) {
+      setOpenPickerOptionIndex(null);
+    }
+  }, [isPublishing, openPickerOptionIndex, publishedOptionIndices]);
 
   const runPollUpdate = async (updater: (current: V2Poll) => V2Poll) => {
+    if (isPublishing) return;
     setSaveError(null);
     try {
       await onUpdatePoll(updater);
@@ -492,6 +539,8 @@ export function RosterPreparationView({
               poll={poll}
               session={session}
               directoryPlayers={directoryPlayers}
+              isPublishing={isPublishing}
+              isLineupSent={publishedOptionIndices.has(session.optionIndex)}
               isPickerOpen={openPickerOptionIndex === session.optionIndex}
               onTogglePicker={() =>
                 setOpenPickerOptionIndex((prev) =>

@@ -3,10 +3,10 @@ import { normalizeHandle, stripLeadingAt } from './formatters';
 import type { PollRosterCalculation } from './rosterCalculator';
 import { resolveDefaultPaymentInstructions } from './settings';
 
+export const TELEGRAM_MESSAGE_MAX_LENGTH = 4096;
+
 export const MISSING_PRICE_WARNING_TEXT =
   '⚠️ Note: Some sessions had missing price data. Totals might be incomplete.';
-
-export const TELEGRAM_MESSAGE_MAX_LENGTH = 4096;
 
 export const MAX_REAL_TELEGRAM_USER_ID_EXCLUSIVE = 1_000_000_000_000;
 
@@ -113,6 +113,41 @@ export function formatLineupHtml(
     html += `${index + 1}. ${formatPlayerMention(player)}\n`;
   });
   return html;
+}
+
+const HTML_ENTITY_DECODE_MAP: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+};
+
+function unescapeTelegramHtml(text: string): string {
+  return text.replace(
+    /&(?:amp|lt|gt|quot|#39);/g,
+    (entity) => HTML_ENTITY_DECODE_MAP[entity] ?? entity,
+  );
+}
+
+/**
+ * Extracts plain-text numbered player lines from a persisted `PublishedLineup.text`
+ * Telegram HTML message without executing or injecting raw HTML.
+ */
+export function parsePublishedLineupLines(text: string): string[] {
+  const nonEmptyLines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+
+  const playerLines =
+    nonEmptyLines.length > 0 && /^<b>[\s\S]*<\/b>$/i.test(nonEmptyLines[0])
+      ? nonEmptyLines.slice(1)
+      : nonEmptyLines;
+
+  return playerLines
+    .map((line) => unescapeTelegramHtml(line.replace(/<[^>]*>/g, '')).trim())
+    .filter((line) => line.length > 0);
 }
 
 export interface OrganizerMatchTarget {

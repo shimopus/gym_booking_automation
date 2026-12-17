@@ -196,6 +196,7 @@ function V2Workspace({
   const [confirmActionError, setConfirmActionError] = useState<string | null>(null);
   const [unarchivingPollId, setUnarchivingPollId] = useState<string | null>(null);
   const [unarchiveError, setUnarchiveError] = useState<string | null>(null);
+  const [isPublishingPoll, setIsPublishingPoll] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [appSettings, setAppSettings] = useState<V2AppSettings | null>(null);
@@ -676,16 +677,24 @@ function V2Workspace({
       draftTitle: string;
       draftInstructions: string;
     }): Promise<PublishPollResult> => {
-      return publishPoll(adapters, params.poll, {
-        settings: effectiveSettings,
-        draftTitle: params.draftTitle,
-        draftInstructions: params.draftInstructions,
-      });
+      setIsPublishingPoll(true);
+      try {
+        return await publishPoll(adapters, params.poll, {
+          settings: effectiveSettings,
+          draftTitle: params.draftTitle,
+          draftInstructions: params.draftInstructions,
+        });
+      } finally {
+        if (isMountedRef.current) {
+          setIsPublishingPoll(false);
+        }
+      }
     },
     [adapters, effectiveSettings],
   );
 
   const openConfirmAction = (kind: PendingArchiveAction['kind'], poll: V2Poll) => {
+    if (isPublishingPoll) return;
     setConfirmActionError(null);
     setUnarchiveError(null);
     setPendingAction({ kind, poll });
@@ -1058,6 +1067,7 @@ function V2Workspace({
           isRefreshing={isRefreshing}
           syncError={syncError}
           unarchiveError={unarchiveError}
+          isPublishing={isPublishingPoll}
           onRefresh={() => {
             void handleRefreshPolls();
           }}
@@ -1067,6 +1077,7 @@ function V2Workspace({
             <RosterPreparationView
               poll={stoppedPoll}
               directoryPlayers={players}
+              isPublishing={isPublishingPoll}
               onUpdatePoll={(updater) => handleUpdateStoppedPoll(stoppedPoll.id, updater)}
               onCreateManualPlayer={handleCreateManualPlayer}
               renderPublishSection={({ poll: currentPoll, calculation }) => (
@@ -1075,6 +1086,7 @@ function V2Workspace({
                   calculation={calculation}
                   settings={effectiveSettings}
                   hasBotToken={hasBotToken}
+                  isPublishing={isPublishingPoll}
                   onUpdatePoll={(updater) => handleUpdateStoppedPoll(currentPoll.id, updater)}
                   onPublish={handlePublishPoll}
                 />
@@ -1135,8 +1147,9 @@ function V2Workspace({
             ) : (
               <button
                 type="button"
+                disabled={isPublishingPoll}
                 onClick={() => openConfirmAction('archive', selectedPoll)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-neutral-700 bg-white border border-neutral-200 rounded-xl hover:bg-neutral-50 transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-neutral-700 bg-white border border-neutral-200 rounded-xl hover:bg-neutral-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Archive className="w-3.5 h-3.5" />
                 Archive
