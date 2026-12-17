@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import {
   AlertTriangle,
   Plus,
@@ -23,12 +23,32 @@ import { mirrorCreatePollToLegacy } from '../legacyBridge';
 import type { V2AppSettings, V2Poll } from '../types';
 import { ConfirmPollModal } from './ConfirmPollModal';
 
+export interface CreatePollDraftState {
+  question: string;
+  isQuestionDirty: boolean;
+  sessions: SessionDraft[];
+  nextRowId: number;
+  unsavedSentPoll: V2Poll | null;
+}
+
+export function createInitialPollDraft(defaultPollQuestion: string): CreatePollDraftState {
+  return {
+    question: defaultPollQuestion,
+    isQuestionDirty: false,
+    sessions: [createEmptySessionDraft('session-row-1')],
+    nextRowId: 2,
+    unsavedSentPoll: null,
+  };
+}
+
 export interface CreatePollTabProps {
   settings: V2AppSettings;
   botToken: string;
   adapters: RuntimeAdapters;
   onOpenSettings: () => void;
   onPollCreated: (poll: V2Poll) => void;
+  draft?: CreatePollDraftState;
+  onDraftChange?: Dispatch<SetStateAction<CreatePollDraftState>>;
 }
 
 export function CreatePollTab({
@@ -37,29 +57,30 @@ export function CreatePollTab({
   adapters,
   onOpenSettings,
   onPollCreated,
+  draft,
+  onDraftChange,
 }: CreatePollTabProps) {
-  const nextRowIdRef = useRef(2);
-  const allocateRowId = () => {
-    const id = `session-row-${nextRowIdRef.current}`;
-    nextRowIdRef.current += 1;
-    return id;
-  };
+  const [internalDraft, setInternalDraft] = useState<CreatePollDraftState>(() =>
+    createInitialPollDraft(settings.defaultPollQuestion),
+  );
+  const isControlled = draft !== undefined && onDraftChange !== undefined;
+  const activeDraft = isControlled ? draft : internalDraft;
+  const updateDraft = isControlled ? onDraftChange : setInternalDraft;
 
-  const [question, setQuestion] = useState(settings.defaultPollQuestion);
-  const [isQuestionDirty, setIsQuestionDirty] = useState(false);
-  const [sessions, setSessions] = useState<SessionDraft[]>(() => [
-    createEmptySessionDraft('session-row-1'),
-  ]);
+  const { question, isQuestionDirty, sessions, unsavedSentPoll } = activeDraft;
+
   const [validationError, setValidationError] = useState<string | null>(null);
   const [pendingPayload, setPendingPayload] = useState<BuiltPollPayload | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isQuestionDirty) {
-      setQuestion(settings.defaultPollQuestion);
+    if (!isQuestionDirty && question !== settings.defaultPollQuestion) {
+      updateDraft((prev) =>
+        prev.isQuestionDirty ? prev : { ...prev, question: settings.defaultPollQuestion },
+      );
     }
-  }, [isQuestionDirty, settings.defaultPollQuestion]);
+  }, [isQuestionDirty, question, settings.defaultPollQuestion, updateDraft]);
 
   const activeChat = settings.savedChats.find((chat) => chat.id === settings.activeChatId);
   const activeChatId = settings.activeChatId.trim();
@@ -68,36 +89,60 @@ export function CreatePollTab({
 
   const updateSession = (index: number, updater: (row: SessionDraft) => SessionDraft) => {
     setValidationError(null);
-    setSessions((prev) => prev.map((row, idx) => (idx === index ? updater(row) : row)));
+    updateDraft((prev) => ({
+      ...prev,
+      sessions: prev.sessions.map((row, idx) => (idx === index ? updater(row) : row)),
+    }));
   };
 
   const handleAddSession = () => {
     setValidationError(null);
-    setSessions((prev) => {
-      if (prev.length >= MAX_POLL_SESSIONS) return prev;
-      const last = prev[prev.length - 1];
-      return [...prev, createNextSessionDraft(allocateRowId(), last)];
+    updateDraft((prev) => {
+      if (prev.sessions.length >= MAX_POLL_SESSIONS) return prev;
+      const last = prev.sessions[prev.sessions.length - 1];
+      const nextId = `session-row-${prev.nextRowId}`;
+      return {
+        ...prev,
+        nextRowId: prev.nextRowId + 1,
+        sessions: [...prev.sessions, createNextSessionDraft(nextId, last)],
+      };
     });
   };
 
   const handleClearSession = (index: number) => {
     setValidationError(null);
-    setSessions((prev) =>
-      prev.map((row, idx) => (idx === index ? createEmptySessionDraft(row.id) : row)),
-    );
+    updateDraft((prev) => ({
+      ...prev,
+      sessions: prev.sessions.map((row, idx) => (idx === index ? createEmptySessionDraft(row.id) : row)),
+    }));
   };
 
   const handleRemoveSession = (index: number) => {
     setValidationError(null);
-    setSessions((prev) => {
-      if (prev.length <= 1) {
-        return [createEmptySessionDraft(prev[0]?.id ?? allocateRowId())];
+    updateDraft((prev) => {
+      if (prev.sessions.length <= 1) {
+        if (prev.sessions[0]?.id) {
+          return {
+            ...prev,
+            sessions: [createEmptySessionDraft(prev.sessions[0].id)],
+          };
+        }
+        const nextId = `session-row-${prev.nextRowId}`;
+        return {
+          ...prev,
+          nextRowId: prev.nextRowId + 1,
+          sessions: [createEmptySessionDraft(nextId)],
+        };
       }
-      return prev.filter((_, idx) => idx !== index);
+      return {
+        ...prev,
+        sessions: prev.sessions.filter((_, idx) => idx !== index),
+      };
     });
   };
 
   const handlePreviewClick = () => {
+    if (unsavedSentPoll) return;
     setValidationError(null);
     setSendError(null);
 
@@ -117,6 +162,31 @@ export function CreatePollTab({
     setPendingPayload(validation.payload);
   };
 
+  const saveSentPollToStore = async (pollToSave: V2Poll) => {
+    await adapters.store.saveV2Poll(pollToSave);
+
+    try {
+      await mirrorCreatePollToLegacy(adapters.store, pollToSave);
+    } catch (mirrorErr) {
+      console.warn('Failed to mirror created poll to legacy polls collection:', mirrorErr);
+    }
+
+    setPendingPayload(null);
+    setSendError(null);
+    setValidationError(null);
+    updateDraft((prev) => {
+      const freshId = `session-row-${prev.nextRowId}`;
+      return {
+        question: settings.defaultPollQuestion,
+        isQuestionDirty: false,
+        sessions: [createEmptySessionDraft(freshId)],
+        nextRowId: prev.nextRowId + 1,
+        unsavedSentPoll: null,
+      };
+    });
+    onPollCreated(pollToSave);
+  };
+
   const handleConfirmSend = async () => {
     if (!pendingPayload) return;
 
@@ -124,6 +194,11 @@ export function CreatePollTab({
     setSendError(null);
 
     try {
+      if (unsavedSentPoll) {
+        await saveSentPollToStore(unsavedSentPoll);
+        return;
+      }
+
       const telegramResult = await adapters.telegram.sendPoll({
         botToken: pendingPayload.botToken,
         chatId: pendingPayload.chatId,
@@ -149,25 +224,31 @@ export function CreatePollTab({
         archived: false,
       };
 
-      await adapters.store.saveV2Poll(newPoll);
-
-      try {
-        await mirrorCreatePollToLegacy(adapters.store, newPoll);
-      } catch (mirrorErr) {
-        console.warn('Failed to mirror created poll to legacy polls collection:', mirrorErr);
-      }
-
-      setPendingPayload(null);
-      setQuestion(settings.defaultPollQuestion);
-      setIsQuestionDirty(false);
-      setSessions([createEmptySessionDraft(allocateRowId())]);
-      setValidationError(null);
-      onPollCreated(newPoll);
+      updateDraft((prev) => ({ ...prev, unsavedSentPoll: newPoll }));
+      await saveSentPollToStore(newPoll);
     } catch (err) {
       setSendError(err instanceof Error ? err.message : 'Failed to save the created poll.');
     } finally {
       setIsSending(false);
     }
+  };
+
+  const handleRetrySaveUnsavedPoll = async () => {
+    if (!unsavedSentPoll) return;
+    setIsSending(true);
+    setSendError(null);
+    try {
+      await saveSentPollToStore(unsavedSentPoll);
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : 'Failed to save the created poll.');
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const handleDiscardUnsavedPoll = () => {
+    updateDraft((prev) => ({ ...prev, unsavedSentPoll: null }));
+    setSendError(null);
   };
 
   const missingConfigMessages: string[] = [];
@@ -240,8 +321,12 @@ export function CreatePollTab({
           value={question}
           onChange={(event) => {
             setValidationError(null);
-            setQuestion(event.target.value);
-            setIsQuestionDirty(true);
+            const nextQuestion = event.target.value;
+            updateDraft((prev) => ({
+              ...prev,
+              question: nextQuestion,
+              isQuestionDirty: true,
+            }));
           }}
           placeholder="Enter poll question..."
           className="w-full p-3 bg-white border border-neutral-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none font-medium text-base"
@@ -419,13 +504,31 @@ export function CreatePollTab({
                   </div>
                 </div>
 
-                {formattedPreview && (
-                  <div className="flex items-center justify-between text-xs text-neutral-500 pt-1 border-t border-neutral-200/70">
-                    <span className="font-medium text-neutral-700">{formattedPreview}</span>
-                    {session.courtPriceOverride !== null && (
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-600">
-                        Custom price
+                {(formattedPreview || session.courtPriceOverride !== null) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500 pt-1 border-t border-neutral-200/70">
+                    {formattedPreview ? (
+                      <span className="font-medium text-neutral-700">{formattedPreview}</span>
+                    ) : (
+                      <span className="text-neutral-400 italic">
+                        Complete date, time, and court to preview option text
                       </span>
+                    )}
+                    {session.courtPriceOverride !== null && (
+                      <div className="flex items-center gap-2 ml-auto">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-600">
+                          Custom price
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSession(index, (row) => ({ ...row, courtPriceOverride: null }))
+                          }
+                          aria-label={`Reset Court Price for Session ${rowNumber} to automatic`}
+                          className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded-md transition-colors"
+                        >
+                          Reset price
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}
@@ -446,6 +549,45 @@ export function CreatePollTab({
         )}
       </div>
 
+      {unsavedSentPoll && !pendingPayload && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-amber-50 border border-amber-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5 text-xs text-amber-900">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+            <div>
+              <p className="font-bold">Poll sent to Telegram, waiting to save</p>
+              <p className="mt-0.5">
+                &ldquo;{unsavedSentPoll.question}&rdquo; was delivered to Telegram, but saving it
+                to the database failed. Retry saving to avoid sending a duplicate poll.
+              </p>
+              {sendError && <p className="mt-1 font-semibold text-red-700">{sendError}</p>}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isSending}
+              onClick={() => {
+                void handleRetrySaveUnsavedPoll();
+              }}
+              className="px-3.5 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition-colors disabled:opacity-60"
+            >
+              {isSending ? 'Saving...' : 'Retry Save'}
+            </button>
+            <button
+              type="button"
+              disabled={isSending}
+              onClick={handleDiscardUnsavedPoll}
+              className="px-3.5 py-2 text-xs font-semibold text-neutral-700 bg-white border border-neutral-300 hover:bg-neutral-100 rounded-xl transition-colors disabled:opacity-60"
+            >
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
+
       {validationError && (
         <div
           role="alert"
@@ -458,7 +600,7 @@ export function CreatePollTab({
       <div className="pt-4 border-t border-neutral-100 mt-auto">
         <button
           type="button"
-          disabled={isSending}
+          disabled={isSending || unsavedSentPoll !== null}
           onClick={handlePreviewClick}
           className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-base transition-colors disabled:opacity-60 flex items-center justify-center gap-2 shadow-sm"
         >
@@ -473,6 +615,7 @@ export function CreatePollTab({
           targetChatLabel={activeChat?.label || pendingPayload.chatId}
           isSending={isSending}
           sendError={sendError}
+          isRetrySave={unsavedSentPoll !== null}
           onConfirm={handleConfirmSend}
           onCancel={() => {
             setPendingPayload(null);

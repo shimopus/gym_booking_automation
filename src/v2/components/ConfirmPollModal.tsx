@@ -1,4 +1,5 @@
 import { Loader2, Send, X } from 'lucide-react';
+import { formatCurrency } from '../domain/formatters';
 import type { BuiltPollPayload } from '../domain/pollBuilder';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 
@@ -7,6 +8,7 @@ export interface ConfirmPollModalProps {
   targetChatLabel: string;
   isSending: boolean;
   sendError: string | null;
+  isRetrySave?: boolean;
   onConfirm: () => Promise<void>;
   onCancel: () => void;
 }
@@ -16,6 +18,7 @@ export function ConfirmPollModal({
   targetChatLabel,
   isSending,
   sendError,
+  isRetrySave = false,
   onConfirm,
   onCancel,
 }: ConfirmPollModalProps) {
@@ -78,13 +81,13 @@ export function ConfirmPollModal({
                         <span className="text-[10px] font-semibold uppercase tracking-wider bg-neutral-100 text-neutral-600 px-2 py-0.5 rounded-full">
                           Fallback Option · No Court Price
                         </span>
-                      ) : option.courtPrice !== undefined ? (
+                      ) : option.courtPrice !== undefined && option.courtPrice > 0 ? (
                         <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md">
-                          ${option.courtPrice}
+                          {formatCurrency(option.courtPrice)}
                         </span>
                       ) : (
-                        <span className="text-[11px] font-medium text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md">
-                          No Court Price
+                        <span className="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
+                          Price TBD
                         </span>
                       )}
                     </div>
@@ -100,6 +103,13 @@ export function ConfirmPollModal({
               is included upfront as a Fallback Option for Telegram and will be excluded from
               Rosters, Lineups, and cost splits.
             </p>
+          )}
+
+          {isRetrySave && (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs font-medium text-amber-800">
+              Poll was already sent to Telegram. Retrying will only save it locally without sending
+              a duplicate poll.
+            </div>
           )}
 
           {sendError && (
@@ -132,12 +142,12 @@ export function ConfirmPollModal({
             {isSending ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Sending...
+                {isRetrySave ? 'Saving...' : 'Sending...'}
               </>
             ) : (
               <>
                 <Send className="w-4 h-4" />
-                Send Poll
+                {isRetrySave ? 'Retry Save' : 'Send Poll'}
               </>
             )}
           </button>
