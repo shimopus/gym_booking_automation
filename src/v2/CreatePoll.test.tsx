@@ -2,14 +2,26 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryAdapters } from './adapters/inMemoryAdapters';
+import { ALLOWLISTED_EMAILS, DEFAULT_V2_SETTINGS } from './constants';
 import type { LegacyPoll, V2Poll } from './types';
 import { V2App } from './V2App';
 
 const ALLOWLISTED_USER = {
   uid: 'uid-admin',
-  email: 'shimopus@gmail.com',
+  email: ALLOWLISTED_EMAILS[0],
   emailVerified: true,
   displayName: 'Organizer',
+};
+
+const TEST_V2_SETTINGS = {
+  ...DEFAULT_V2_SETTINGS,
+  savedChats: [
+    { id: '-1001111111111', label: 'Test chat' },
+    { id: '-1002222222222', label: 'Main Group' },
+  ],
+  activeChatId: '-1001111111111',
+  paymentInstructions: 'Деньги переводим по Zelle: 555-0100',
+  organizerHandles: ['org_handle'],
 };
 
 function readV2Polls(adapters: ReturnType<typeof createInMemoryAdapters>): V2Poll[] {
@@ -35,7 +47,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     const user = userEvent.setup();
     const adapters = createInMemoryAdapters({
       user: ALLOWLISTED_USER,
-      v2Settings: null,
+      v2Settings: TEST_V2_SETTINGS,
       telegramSettings: {
         tgBotToken: '123456:valid-bot-token',
         lastUpdateId: 10,
@@ -112,7 +124,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     const sentPolls = adapters.controls.getSentPolls();
     expect(sentPolls).toHaveLength(1);
     expect(sentPolls[0]).toMatchObject({
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Кто готов закоммититься на зал - голосуем! 🏐',
       options: [
         'Tue 12/15 | 8PM - 10PM | VB1',
@@ -128,7 +140,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     expect(v2Polls[0]).toMatchObject({
       id: sentPolls[0].pollId,
       messageId: sentPolls[0].messageId,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Кто готов закоммититься на зал - голосуем! 🏐',
       stage: 'live',
       archived: false,
@@ -159,7 +171,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     const user = userEvent.setup();
     const baseAdapters = createInMemoryAdapters({
       user: ALLOWLISTED_USER,
-      v2Settings: null,
+      v2Settings: TEST_V2_SETTINGS,
       telegramSettings: {
         tgBotToken: '123456:valid-bot-token',
         lastUpdateId: 0,
@@ -257,7 +269,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
         courts: ['VB1'],
         paymentSummaryTitle: '💰 Summary Payments',
         paymentInstructions: 'Zelle',
-        organizerHandles: ['shimopus'],
+        organizerHandles: ['org_handle'],
         defaultPollQuestion: 'Volleyball?',
       },
       telegramSettings: {
@@ -299,7 +311,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     const user = userEvent.setup();
     const adapters = createInMemoryAdapters({
       user: ALLOWLISTED_USER,
-      v2Settings: null,
+      v2Settings: TEST_V2_SETTINGS,
       telegramSettings: {
         tgBotToken: '123456:valid-bot-token',
         lastUpdateId: 0,
@@ -308,7 +320,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
 
     render(<V2App adapters={adapters} />);
 
-    // Create Poll 1 targeting default chat (-5037930746)
+    // Create Poll 1 targeting default chat (-1001111111111)
     await user.click(screen.getByRole('button', { name: /create poll/i }));
     await user.type(screen.getByLabelText(/date for session 1/i), '2026-12-15');
     await user.selectOptions(screen.getByLabelText(/court for session 1/i), 'VB1');
@@ -320,25 +332,25 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     );
 
     const [firstPoll] = readV2Polls(adapters);
-    expect(firstPoll.chatId).toBe('-5037930746');
+    expect(firstPoll.chatId).toBe('-1001111111111');
 
-    // Switch active Target Chat in Settings to Сильный Состав (-1002692599988)
+    // Switch active Target Chat in Settings to Main Group (-1002222222222)
     await user.click(screen.getByRole('button', { name: /settings/i }));
     const settingsDialog = screen.getByRole('dialog', { name: /settings/i });
     await user.click(
       within(settingsDialog).getByRole('radio', {
-        name: /select сильный состав as active chat/i,
+        name: /select main group as active chat/i,
       }),
     );
     await user.click(within(settingsDialog).getByRole('button', { name: /save settings/i }));
 
-    // Create Poll 2 -> should target -1002692599988 while Poll 1 stays bound to -5037930746
+    // Create Poll 2 -> should target -1002222222222 while Poll 1 stays bound to -1001111111111
     await user.click(screen.getByRole('button', { name: /create poll/i }));
     await user.type(screen.getByLabelText(/date for session 1/i), '2026-12-17');
     await user.selectOptions(screen.getByLabelText(/court for session 1/i), 'VB2');
     await user.click(screen.getByRole('button', { name: /preview & send poll/i }));
     const confirmDialog = screen.getByRole('dialog', { name: /confirm poll/i });
-    expect(within(confirmDialog).getByText(/-1002692599988/)).toBeInTheDocument();
+    expect(within(confirmDialog).getByText(/-1002222222222/)).toBeInTheDocument();
     await user.click(within(confirmDialog).getByRole('button', { name: /send poll/i }));
 
     const polls = readV2Polls(adapters);
@@ -346,8 +358,8 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     const savedPoll1 = polls.find((p) => p.id === firstPoll.id);
     const savedPoll2 = polls.find((p) => p.id !== firstPoll.id);
 
-    expect(savedPoll1?.chatId).toBe('-5037930746');
-    expect(savedPoll2?.chatId).toBe('-1002692599988');
+    expect(savedPoll1?.chatId).toBe('-1001111111111');
+    expect(savedPoll2?.chatId).toBe('-1002222222222');
   });
 
   it('caps Sessions at 10 and surfaces Telegram sendPoll failures cleanly with retry support', async () => {
@@ -355,13 +367,13 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     const adapters = createInMemoryAdapters({
       user: ALLOWLISTED_USER,
       v2Settings: {
-        savedChats: [{ id: '-5037930746', label: 'Test chat' }],
-        activeChatId: '-5037930746',
+        savedChats: [{ id: '-1001111111111', label: 'Test chat' }],
+        activeChatId: '-1001111111111',
         defaultHourlyRate: 125,
         courts: ['CourtX', 'CourtY'],
         paymentSummaryTitle: '💰 Summary Payments',
         paymentInstructions: 'Zelle',
-        organizerHandles: ['shimopus'],
+        organizerHandles: ['org_handle'],
         defaultPollQuestion: 'Custom question?',
       },
       telegramSettings: {

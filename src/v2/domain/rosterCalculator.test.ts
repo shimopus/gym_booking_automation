@@ -16,7 +16,7 @@ function buildBaseStoppedPoll(): V2Poll {
   return {
     id: 'poll-1',
     messageId: 10,
-    chatId: '-5037930746',
+    chatId: '-1001111111111',
     question: 'Weekly Volleyball',
     options: [
       { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 100, isFallback: false },

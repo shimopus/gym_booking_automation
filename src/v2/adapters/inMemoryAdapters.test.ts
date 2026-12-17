@@ -6,7 +6,7 @@ import type { LegacyPoll, Player, V2AppSettings, V2Poll } from '../types';
 const samplePoll: V2Poll = {
   id: 'poll-1',
   messageId: 101,
-  chatId: '-5037930746',
+  chatId: '-1001111111111',
   question: 'Volleyball Tuesday?',
   options: [
     { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 220, isFallback: false },
@@ -40,13 +40,13 @@ describe('createInMemoryAdapters — StoreAuthAdapter semantics', () => {
     expect(seenTokens.at(-1)).toBe('');
 
     const nextSettings: V2AppSettings = {
-      savedChats: [{ id: '-5037930746', label: 'Test chat' }],
-      activeChatId: '-5037930746',
+      savedChats: [{ id: '-1001111111111', label: 'Test chat' }],
+      activeChatId: '-1001111111111',
       defaultHourlyRate: 120,
       courts: ['VB1', 'VB2'],
       paymentSummaryTitle: '💰 Summary Payments',
       paymentInstructions: 'Zelle: 123',
-      organizerHandles: ['shimopus'],
+      organizerHandles: ['org_handle'],
       defaultPollQuestion: 'Play?',
     };
 
@@ -164,7 +164,7 @@ describe('createInMemoryAdapters — StoreAuthAdapter semantics', () => {
       stage: 'finalized',
       paymentSummary: {
         messageId: 202,
-        chatId: '-5037930746',
+        chatId: '-1001111111111',
         title: 'Summary',
         instructions: 'Zelle',
         rows: [
@@ -253,7 +253,7 @@ describe('createInMemoryAdapters — TelegramAdapter & error classification', ()
 
     const pollRes = await telegram.sendPoll({
       botToken: 'tok',
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Game?',
       options: ['Tue VB1', "Can't make it ❌"],
       isAnonymous: false,
@@ -287,7 +287,7 @@ describe('createInMemoryAdapters — TelegramAdapter & error classification', ()
 
     const stopRes = await telegram.stopPoll({
       botToken: 'tok',
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       messageId: pollRes.data.messageId,
     });
     expect(stopRes.ok).toBe(true);
@@ -297,7 +297,7 @@ describe('createInMemoryAdapters — TelegramAdapter & error classification', ()
 
     const msgRes = await telegram.sendMessage({
       botToken: 'tok',
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       text: '<b>Summary</b>',
       parseMode: 'HTML',
     });
@@ -307,7 +307,7 @@ describe('createInMemoryAdapters — TelegramAdapter & error classification', ()
     // Editing with identical text returns message_not_modified
     const sameEdit = await telegram.editMessageText({
       botToken: 'tok',
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       messageId: msgRes.data.messageId,
       text: '<b>Summary</b>',
       parseMode: 'HTML',
@@ -318,10 +318,10 @@ describe('createInMemoryAdapters — TelegramAdapter & error classification', ()
     }
 
     // Deleting the message causes message_not_found on edit
-    controls.deleteTelegramMessage('-5037930746', msgRes.data.messageId);
+    controls.deleteTelegramMessage('-1001111111111', msgRes.data.messageId);
     const deletedEdit = await telegram.editMessageText({
       botToken: 'tok',
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       messageId: msgRes.data.messageId,
       text: '<b>Updated</b>',
       parseMode: 'HTML',

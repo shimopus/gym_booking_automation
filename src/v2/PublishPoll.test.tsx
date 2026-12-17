@@ -2,13 +2,13 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryAdapters } from './adapters/inMemoryAdapters';
-import { DEFAULT_V2_SETTINGS, FALLBACK_OPTION_TEXT } from './constants';
+import { ALLOWLISTED_EMAILS, DEFAULT_V2_SETTINGS, FALLBACK_OPTION_TEXT } from './constants';
 import type { AuthUser, LegacyPoll, V2Poll } from './types';
 import { V2App } from './V2App';
 
 const ORGANIZER: AuthUser = {
   uid: 'uid-organizer',
-  email: 'shimopus@gmail.com',
+  email: ALLOWLISTED_EMAILS[0],
   emailVerified: true,
   displayName: 'Organizer',
 };
@@ -17,7 +17,7 @@ function createStoppedPollFixture(overrides: Partial<V2Poll> = {}): V2Poll {
   return {
     id: 'poll-stopped-publish',
     messageId: 700,
-    chatId: '-1002692599988',
+    chatId: '-1002222222222',
     question: 'Friday Night Volleyball',
     options: [
       { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 90, isFallback: false },
@@ -33,7 +33,7 @@ function createStoppedPollFixture(overrides: Partial<V2Poll> = {}): V2Poll {
         playerId: 'tg_1',
         telegramUserId: 101,
         name: 'Zoe Organizer',
-        username: 'SHIMOPUS',
+        username: 'ORG_HANDLE',
         optionIds: [0, 1],
         optionVotedAt: { 0: 1, 1: 1 },
       },
@@ -72,7 +72,8 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
       user: ORGANIZER,
       v2Settings: {
         ...DEFAULT_V2_SETTINGS,
-        organizerHandles: ['shimopus'],
+        paymentInstructions: 'Деньги переводим по Zelle: 555-0100',
+        organizerHandles: ['org_handle'],
       },
       telegramSettings: { tgBotToken: 'bot-token', lastUpdateId: 0 },
       v2Polls: [poll],
@@ -87,7 +88,7 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
     const lineup0 = within(dialog).getByTestId('lineup-preview-0');
     const lineup1 = within(dialog).getByTestId('lineup-preview-1');
     expect(lineup0).toHaveTextContent('Tue 12/15 | 8PM - 10PM | VB1');
-    expect(lineup0).toHaveTextContent('1. Zoe Organizer (@SHIMOPUS)');
+    expect(lineup0).toHaveTextContent('1. Zoe Organizer (@ORG_HANDLE)');
     expect(lineup0).toHaveTextContent('2. Bob <Setter>');
     expect(lineup0).toHaveTextContent('3. Alice & Co');
     expect(lineup1).toHaveTextContent('Thu 12/17 | 8PM - 10PM | VB2');
@@ -97,10 +98,10 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
     // Shares: VB1 ($90/3 = $30) + VB2 ($120/3 = $40) = $70.00 each -> Total to collect: $210.00
     const summaryBubble = within(dialog).getByTestId('payment-summary-preview');
     expect(summaryBubble).toHaveTextContent('💰 Summary Payments');
-    expect(summaryBubble).toHaveTextContent('Деньги переводим по Zelle: 6692045921');
+    expect(summaryBubble).toHaveTextContent('Деньги переводим по Zelle: 555-0100');
     expect(summaryBubble).toHaveTextContent('Alice & Co: $70.00 ❌');
     expect(summaryBubble).toHaveTextContent('Bob <Setter>: $70.00 ❌');
-    expect(summaryBubble).toHaveTextContent('Zoe Organizer (@SHIMOPUS): $70.00 ✅');
+    expect(summaryBubble).toHaveTextContent('Zoe Organizer (@ORG_HANDLE): $70.00 ✅');
     expect(summaryBubble).not.toHaveTextContent('Total to collect');
     expect(within(dialog).getByTestId('preview-total-to-collect')).toHaveTextContent('$210.00');
 
@@ -156,19 +157,19 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
     });
 
     const [sentLineup, sentSummary] = adapters.controls.getSentMessages();
-    expect(sentLineup.chatId).toBe('-1002692599988');
+    expect(sentLineup.chatId).toBe('-1002222222222');
     expect(sentLineup.text).toBe(
       [
         '<b>Tue 12/15 | 8PM - 10PM | VB1</b>',
         '',
-        '1. Zoe Organizer (@SHIMOPUS)',
+        '1. Zoe Organizer (@ORG_HANDLE)',
         '2. <a href="tg://user?id=202">Bob &lt;Setter&gt;</a>',
         '3. Alice &amp; Co',
         '',
       ].join('\n'),
     );
 
-    expect(sentSummary.chatId).toBe('-1002692599988');
+    expect(sentSummary.chatId).toBe('-1002222222222');
     expect(sentSummary.text).toBe(
       [
         '<b>💰 Friday &lt;Volleyball&gt; &amp; Fun</b>',
@@ -176,7 +177,7 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
         '',
         'Alice &amp; Co: <b>$33.50</b> ❌',
         '<a href="tg://user?id=202">Bob &lt;Setter&gt;</a>: <b>$33.50</b> ❌',
-        'Zoe Organizer (@SHIMOPUS): <b>$33.50</b> ✅',
+        'Zoe Organizer (@ORG_HANDLE): <b>$33.50</b> ✅',
         '',
       ].join('\n'),
     );
@@ -321,7 +322,7 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
       expect(latestLegacyPolls).toHaveLength(1);
       expect(latestLegacyPolls[0].sentLineups).toHaveLength(2);
       expect(latestLegacyPolls[0].sentSummaries).toHaveLength(1);
-      expect(latestLegacyPolls[0].sentSummaries?.[0].chatId).toBe('-1002692599988');
+      expect(latestLegacyPolls[0].sentSummaries?.[0].chatId).toBe('-1002222222222');
     });
 
     unsubLegacy();
@@ -433,7 +434,7 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
             name: 'Alex Organizer',
             username: 'alex_vb',
             telegramUserId: 101,
-            zelle: '669-204-5921',
+            zelle: '555-010-0000',
           },
           {
             playerId: 'tg_202',
@@ -469,12 +470,12 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
 
     // Switch Collector to Alex Organizer -> immediately updates input, live preview, and persists draftPaymentInstructions
     await user.selectOptions(collectorSelect, 'tg_101');
-    expect(instructionsInput).toHaveValue('Деньги переводим по Zelle: 669-204-5921');
-    expect(summaryBubble).toHaveTextContent('Деньги переводим по Zelle: 669-204-5921');
+    expect(instructionsInput).toHaveValue('Деньги переводим по Zelle: 555-010-0000');
+    expect(summaryBubble).toHaveTextContent('Деньги переводим по Zelle: 555-010-0000');
 
     await waitFor(async () => {
       const stored = await adapters.store.getV2Poll('poll-collector-14');
-      expect(stored?.draftPaymentInstructions).toBe('Деньги переводим по Zelle: 669-204-5921');
+      expect(stored?.draftPaymentInstructions).toBe('Деньги переводим по Zelle: 555-010-0000');
     });
 
     // Switch Collector to Sam NoZelle -> gracefully falls back to static settings.paymentInstructions
@@ -484,17 +485,17 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
 
     // Switch back to Alex Organizer, then apply a manual inline tweak
     await user.selectOptions(collectorSelect, 'tg_101');
-    expect(instructionsInput).toHaveValue('Деньги переводим по Zelle: 669-204-5921');
+    expect(instructionsInput).toHaveValue('Деньги переводим по Zelle: 555-010-0000');
 
     await user.clear(instructionsInput);
-    await user.type(instructionsInput, 'Zelle 669-204-5921 — add Friday memo');
+    await user.type(instructionsInput, 'Zelle 555-010-0000 — add Friday memo');
     await user.tab();
 
     await waitFor(async () => {
       const stored = await adapters.store.getV2Poll('poll-collector-14');
-      expect(stored?.draftPaymentInstructions).toBe('Zelle 669-204-5921 — add Friday memo');
+      expect(stored?.draftPaymentInstructions).toBe('Zelle 555-010-0000 — add Friday memo');
     });
-    expect(summaryBubble).toHaveTextContent('Zelle 669-204-5921 — add Friday memo');
+    expect(summaryBubble).toHaveTextContent('Zelle 555-010-0000 — add Friday memo');
 
     // Perform an unrelated roster edit to ensure manual instructions are never clobbered
     await user.click(
@@ -502,7 +503,7 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
         name: /Include session Thu 12\/17 \| 8PM - 10PM \| VB2/i,
       }),
     );
-    expect(instructionsInput).toHaveValue('Zelle 669-204-5921 — add Friday memo');
+    expect(instructionsInput).toHaveValue('Zelle 555-010-0000 — add Friday memo');
 
     // Publish & Finalize -> custom edited text is sent verbatim to Telegram
     await user.click(within(dialog).getByRole('button', { name: /Publish & Finalize/i }));
@@ -511,7 +512,7 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
       expect(adapters.controls.getSentMessages()).toHaveLength(2);
     });
     const sentSummary = adapters.controls.getSentMessages()[1];
-    expect(sentSummary.text).toContain('Zelle 669-204-5921 — add Friday memo');
+    expect(sentSummary.text).toContain('Zelle 555-010-0000 — add Friday memo');
     expect(sentSummary.text).not.toContain('anna@volleyball.org');
   });
 
@@ -547,13 +548,13 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
     const adaptersLegacy = createInMemoryAdapters({
       user: ORGANIZER,
       v2Settings: {
-        savedChats: [{ id: '-1002692599988', label: 'Main' }],
-        activeChatId: '-1002692599988',
+        savedChats: [{ id: '-1002222222222', label: 'Main' }],
+        activeChatId: '-1002222222222',
         defaultHourlyRate: 110,
         courts: ['VB1'],
         paymentSummaryTitle: '💰 Summary Payments',
-        paymentInstructions: 'Деньги переводим по Zelle: 6692045921',
-        organizerHandles: ['shimopus'],
+        paymentInstructions: 'Деньги переводим по Zelle: 555-0100',
+        organizerHandles: ['org_handle'],
         defaultPollQuestion: 'Play?',
       },
       telegramSettings: { tgBotToken: 'bot-token', lastUpdateId: 0 },
@@ -566,10 +567,10 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
 
     expect(within(dialog2).queryByLabelText(/collector/i)).not.toBeInTheDocument();
     expect(within(dialog2).getByLabelText(/payment instructions/i)).toHaveValue(
-      'Деньги переводим по Zelle: 6692045921',
+      'Деньги переводим по Zelle: 555-0100',
     );
     expect(within(dialog2).getByTestId('payment-summary-preview')).toHaveTextContent(
-      'Деньги переводим по Zelle: 6692045921',
+      'Деньги переводим по Zelle: 555-0100',
     );
   });
 });

@@ -2,14 +2,14 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createInMemoryAdapters } from './adapters/inMemoryAdapters';
-import { FALLBACK_OPTION_TEXT } from './constants';
+import { ALLOWLISTED_EMAILS, FALLBACK_OPTION_TEXT } from './constants';
 import { telegramPlayerId } from './domain/fcfsReplay';
 import type { AuthUser, LegacyPoll, V2Poll } from './types';
 import { V2App } from './V2App';
 
 const ORGANIZER: AuthUser = {
   uid: 'uid-organizer',
-  email: 'shimopus@gmail.com',
+  email: ALLOWLISTED_EMAILS[0],
   emailVerified: true,
   displayName: 'Organizer',
 };
@@ -23,7 +23,7 @@ describe('V2App — Live Vote Sync, Active Polls Overview, Live Detail & Stop Po
     const livePoll: V2Poll = {
       id: 'poll-live',
       messageId: 101,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Live Weekly Game',
       options: [
         { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 220, isFallback: false },
@@ -37,7 +37,7 @@ describe('V2App — Live Vote Sync, Active Polls Overview, Live Detail & Stop Po
     const stoppedPoll: V2Poll = {
       id: 'poll-stopped',
       messageId: 102,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Stopped Roster Prep',
       options: [{ text: 'Wed 12/16 | 8PM - 10PM | MS4', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 9, 12, 0, 0),
@@ -68,7 +68,7 @@ describe('V2App — Live Vote Sync, Active Polls Overview, Live Detail & Stop Po
     const finalizedPoll: V2Poll = {
       id: 'poll-finalized',
       messageId: 103,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Finalized Friday Game',
       options: [{ text: 'Fri 12/18 | 8PM - 10PM | VB3', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 8, 12, 0, 0),
@@ -129,7 +129,7 @@ describe('V2App — Live Vote Sync, Active Polls Overview, Live Detail & Stop Po
     const poll: V2Poll = {
       id: 'poll-single',
       messageId: 200,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Single Session Poll',
       options: [
         { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 110, isFallback: false },
@@ -280,7 +280,7 @@ describe('V2App — Live Vote Sync, Active Polls Overview, Live Detail & Stop Po
     const poll: V2Poll = {
       id: 'poll-retry',
       messageId: 201,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Retry Test Poll',
       options: [{ text: 'Tue 8PM | VB1', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
@@ -324,7 +324,7 @@ describe('V2App — Live Vote Sync, Active Polls Overview, Live Detail & Stop Po
 
   it('Stop Poll targets poll.chatId, freezes final votes, detaches rawUpdates subscription, and mirrors to legacy polls', async () => {
     const user = userEvent.setup();
-    const pollBoundChatId = '-1002692599988';
+    const pollBoundChatId = '-1002222222222';
     const poll: V2Poll = {
       id: 'poll-manual-stop',
       messageId: 300,
@@ -338,7 +338,7 @@ describe('V2App — Live Vote Sync, Active Polls Overview, Live Detail & Stop Po
 
     const adapters = createInMemoryAdapters({
       user: ORGANIZER,
-      telegramSettings: { tgBotToken: 'test-token', tgChatId: '-5037930746', lastUpdateId: 0 },
+      telegramSettings: { tgBotToken: 'test-token', tgChatId: '-1001111111111', lastUpdateId: 0 },
       v2Polls: [poll],
     });
 
@@ -402,7 +402,7 @@ describe('V2App — Live Vote Sync, Active Polls Overview, Live Detail & Stop Po
     const poll: V2Poll = {
       id: 'poll-external-close',
       messageId: 400,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Externally Closed Game',
       options: [{ text: 'Fri 8PM | VB1', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
@@ -479,7 +479,7 @@ describe('V2App — Live Vote Sync, Active Polls Overview, Live Detail & Stop Po
     const poll: V2Poll = {
       id: 'poll-timer',
       messageId: 500,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Interval Sync Poll',
       options: [{ text: 'Sat 8PM | VB1', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),

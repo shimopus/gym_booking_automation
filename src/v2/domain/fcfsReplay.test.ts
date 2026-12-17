@@ -248,7 +248,7 @@ describe('fcfsReplay — buildStoppedPollSnapshot & projectPollVotes', () => {
     const livePoll = {
       id: 'poll-1',
       messageId: 42,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Weekly VB',
       options: TWO_SESSION_OPTIONS,
       createdAt: 1_700_000_000_000,

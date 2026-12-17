@@ -12,9 +12,9 @@ import {
 describe('settings domain helpers', () => {
   describe('normalizeHandle', () => {
     it.each([
-      ['shimopus', 'shimopus'],
-      ['@shimopus', 'shimopus'],
-      ['  @ShimoPus  ', 'shimopus'],
+      ['org_handle', 'org_handle'],
+      ['@org_handle', 'org_handle'],
+      ['  @Org_Handle  ', 'org_handle'],
       ['@@Alice_VB', 'alice_vb'],
       ['   ', ''],
       ['@@@', ''],
@@ -25,8 +25,8 @@ describe('settings domain helpers', () => {
 
   describe('normalizeHandles', () => {
     it('normalizes, removes blanks, and deduplicates handles case-insensitively while preserving order', () => {
-      expect(normalizeHandles(['@Shimopus', '  ', '@Alice', 'shimopus', 'ALICE', 'bob'])).toEqual([
-        'shimopus',
+      expect(normalizeHandles(['@Org_Handle', '  ', '@Alice', 'org_handle', 'ALICE', 'bob'])).toEqual([
+        'org_handle',
         'alice',
         'bob',
       ]);
@@ -50,20 +50,17 @@ describe('settings domain helpers', () => {
   });
 
   describe('resolveV2Settings', () => {
-    it('returns seeded defaults when stored settings are null', () => {
+    it('returns clean default settings without personal/group data when stored settings are null', () => {
       const resolved = resolveV2Settings(null);
       expect(resolved).toEqual({
-        savedChats: [
-          { id: '-5037930746', label: 'Test chat' },
-          { id: '-1002692599988', label: 'Сильный Состав' },
-        ],
-        activeChatId: '-5037930746',
+        savedChats: [],
+        activeChatId: '',
         defaultHourlyRate: 110,
         courts: ['VB1', 'VB2', 'VB3', 'MS4', 'MS5', 'MS6', 'MS7', 'BBallA', 'BBallB'],
         paymentSummaryTitle: '💰 Summary Payments',
-        paymentInstructions: 'Деньги переводим по Zelle: 6692045921',
+        paymentInstructions: '',
         paymentInstructionsTemplate: 'Деньги переводим по Zelle: {zelle}',
-        organizerHandles: ['shimopus'],
+        organizerHandles: [],
         organizers: [],
         defaultPollQuestion: 'Кто готов закоммититься на зал - голосуем! 🏐',
       });
@@ -94,7 +91,7 @@ describe('settings domain helpers', () => {
       const resolved = resolveV2Settings({
         ...DEFAULT_V2_SETTINGS,
         savedChats: [],
-        activeChatId: '-5037930746',
+        activeChatId: '-1001111111111',
       });
 
       expect(resolved.activeChatId).toBe('');
@@ -102,7 +99,7 @@ describe('settings domain helpers', () => {
 
     it('sanitizes, deduplicates, and omits empty optional fields on structured organizers while keeping legacy organizerHandles intact', () => {
       const resolved = resolveV2Settings({
-        organizerHandles: ['@Shimopus'],
+        organizerHandles: ['@Org_Handle'],
         organizers: [
           {
             playerId: ' tg_101 ',
@@ -139,7 +136,7 @@ describe('settings domain helpers', () => {
         ],
       });
 
-      expect(resolved.organizerHandles).toEqual(['shimopus']);
+      expect(resolved.organizerHandles).toEqual(['org_handle']);
       expect(resolved.organizers).toEqual([
         {
           playerId: 'tg_101',
@@ -237,11 +234,11 @@ describe('settings domain helpers', () => {
         V2AppSettings,
         'paymentInstructions' | 'paymentInstructionsTemplate' | 'organizers' | 'defaultCollectorPlayerId'
       > = {
-        paymentInstructions: 'Деньги переводим по Zelle: 6692045921',
+        paymentInstructions: 'Деньги переводим по Zelle: 555-0100',
       };
       expect(resolveDefaultCollector(legacyDoc)).toBeUndefined();
       expect(resolveDefaultPaymentInstructions(legacyDoc)).toBe(
-        'Деньги переводим по Zelle: 6692045921',
+        'Деньги переводим по Zelle: 555-0100',
       );
     });
   });

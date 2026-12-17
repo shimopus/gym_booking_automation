@@ -2,12 +2,13 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryAdapters } from './adapters/inMemoryAdapters';
+import { ALLOWLISTED_EMAILS } from './constants';
 import type { AuthUser, Player, V2Poll } from './types';
 import { V2App } from './V2App';
 
 const ORGANIZER: AuthUser = {
   uid: 'uid-organizer',
-  email: 'shimopus@gmail.com',
+  email: ALLOWLISTED_EMAILS[0],
   emailVerified: true,
   displayName: 'Organizer',
 };
@@ -271,7 +272,7 @@ describe('V2App — Central Player Directory Management Modal (#16)', () => {
     const livePoll: V2Poll = {
       id: 'poll-custom-name',
       messageId: 400,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Custom Name Sync Poll',
       options: [{ text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
@@ -356,7 +357,7 @@ describe('V2App — Central Player Directory Management Modal (#16)', () => {
     const historicalPoll: V2Poll = {
       id: 'poll-finalized-hist',
       messageId: 500,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Historical Finalized Poll',
       options: [{ text: 'Wed 12/16 | 8PM - 10PM | VB1', courtPrice: 200, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 8, 12, 0, 0),
@@ -377,7 +378,7 @@ describe('V2App — Central Player Directory Management Modal (#16)', () => {
       sessionPlayerOrder: { 0: ['tg_77'] },
       paymentSummary: {
         messageId: 501,
-        chatId: '-5037930746',
+        chatId: '-1001111111111',
         title: 'Summary',
         instructions: 'Zelle',
         rows: [
@@ -507,7 +508,7 @@ describe('V2App — Central Player Directory Management Modal (#16)', () => {
     const historicalPoll: V2Poll = {
       id: 'poll-hist-reload',
       messageId: 600,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Historical Poll Before Reload',
       options: [{ text: 'Mon 12/14 | 8PM - 10PM | VB1', courtPrice: 200, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 7, 12, 0, 0),
@@ -539,7 +540,7 @@ describe('V2App — Central Player Directory Management Modal (#16)', () => {
     const livePoll: V2Poll = {
       id: 'poll-live-reload',
       messageId: 601,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Live Poll Across Reload',
       options: [{ text: 'Wed 12/16 | 8PM - 10PM | VB1', courtPrice: 200, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
@@ -687,7 +688,7 @@ describe('V2App — Central Player Directory Management Modal (#16)', () => {
     const stoppedPoll: V2Poll = {
       id: 'poll-dedup-picker',
       messageId: 700,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Dedup Picker Poll',
       options: [{ text: 'Thu 12/17 | 8PM - 10PM | VB1', courtPrice: 120, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),

@@ -149,7 +149,7 @@ describe('pollBuilder — Session formatting & Court Price calculation', () => {
   it('appends Fallback Option without courtPrice for a single-Session poll', () => {
     const result = validateAndBuildPollPayload({
       botToken: '123:tok',
-      activeChatId: '-5037930746',
+      activeChatId: '-1001111111111',
       question: '  Who is in? 🏐  ',
       defaultHourlyRate: 110,
       sessions: [
@@ -168,7 +168,7 @@ describe('pollBuilder — Session formatting & Court Price calculation', () => {
     if (!result.ok) return;
 
     expect(result.payload.question).toBe('Who is in? 🏐');
-    expect(result.payload.chatId).toBe('-5037930746');
+    expect(result.payload.chatId).toBe('-1001111111111');
     expect(result.payload.hasFallbackOption).toBe(true);
     expect(result.payload.options).toEqual([
       {
@@ -188,7 +188,7 @@ describe('pollBuilder — Session formatting & Court Price calculation', () => {
   it('builds multi-Session polls without Fallback Option and respects manual Court Price overrides', () => {
     const result = validateAndBuildPollPayload({
       botToken: '123:tok',
-      activeChatId: '-1002692599988',
+      activeChatId: '-1002222222222',
       question: 'Weekly games',
       defaultHourlyRate: 110,
       sessions: [
@@ -242,7 +242,7 @@ describe('pollBuilder — Session formatting & Court Price calculation', () => {
 
     const noToken = validateAndBuildPollPayload({
       botToken: '   ',
-      activeChatId: '-5037930746',
+      activeChatId: '-1001111111111',
       question: 'Poll?',
       defaultHourlyRate: 110,
       sessions: [validSession],
@@ -262,7 +262,7 @@ describe('pollBuilder — Session formatting & Court Price calculation', () => {
 
     const noQuestion = validateAndBuildPollPayload({
       botToken: '123:tok',
-      activeChatId: '-5037930746',
+      activeChatId: '-1001111111111',
       question: '   ',
       defaultHourlyRate: 110,
       sessions: [validSession],
@@ -272,7 +272,7 @@ describe('pollBuilder — Session formatting & Court Price calculation', () => {
 
     const incompleteRow = validateAndBuildPollPayload({
       botToken: '123:tok',
-      activeChatId: '-5037930746',
+      activeChatId: '-1001111111111',
       question: 'Poll?',
       defaultHourlyRate: 110,
       sessions: [
@@ -292,7 +292,7 @@ describe('pollBuilder — Session formatting & Court Price calculation', () => {
 
     const negativePrice = validateAndBuildPollPayload({
       botToken: '123:tok',
-      activeChatId: '-5037930746',
+      activeChatId: '-1001111111111',
       question: 'Poll?',
       defaultHourlyRate: 110,
       sessions: [{ ...validSession, courtPriceOverride: '-10' }],
@@ -302,7 +302,7 @@ describe('pollBuilder — Session formatting & Court Price calculation', () => {
 
     const tooMany = validateAndBuildPollPayload({
       botToken: '123:tok',
-      activeChatId: '-5037930746',
+      activeChatId: '-1001111111111',
       question: 'Poll?',
       defaultHourlyRate: 110,
       sessions: Array.from({ length: 11 }, (_, idx) => ({

@@ -11,7 +11,7 @@ import {
 const makeV2Poll = (id: string, archived = false): V2Poll => ({
   id,
   messageId: 100,
-  chatId: '-5037930746',
+  chatId: '-1001111111111',
   question: `V2 ${id}`,
   options: [{ text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 220, isFallback: false }],
   createdAt: 1_700_000_000_000,
@@ -50,7 +50,7 @@ describe('filterImportableLegacyPolls', () => {
       sentSummaries: [
         {
           messageId: 500,
-          chatId: '-5037930746',
+          chatId: '-1001111111111',
           text: '<b>Summary</b>',
           users: [{ userId: 1, name: 'Alice', total: 20, paid: false }],
           timestamp: 3100,
@@ -69,7 +69,7 @@ describe('filterImportableLegacyPolls', () => {
         {
           optionIndex: 0,
           messageId: 501,
-          chatId: '-5037930746',
+          chatId: '-1001111111111',
           text: '<b>Lineup</b>',
           timestamp: 3600,
         },
@@ -157,12 +157,12 @@ describe('normalizeLegacyPollForV2', () => {
       voterAnswers: {},
     };
 
-    const imported = normalizeLegacyPollForV2(legacyLive, ' -1002692599988 ');
+    const imported = normalizeLegacyPollForV2(legacyLive, ' -1002222222222 ');
 
     expect(imported).toEqual({
       id: 'poll-live-legacy',
       messageId: 777,
-      chatId: '-1002692599988',
+      chatId: '-1002222222222',
       question: 'Tuesday Volleyball?',
       options: [
         { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 220, isFallback: false },
@@ -225,14 +225,14 @@ describe('normalizeLegacyPollForV2', () => {
       },
     };
 
-    const imported = normalizeLegacyPollForV2(legacyStopped, '-5037930746', {
+    const imported = normalizeLegacyPollForV2(legacyStopped, '-1001111111111', {
       now: 1_700_000_500_000,
     });
 
     expect(imported.stage).toBe('stopped');
     expect(imported.stoppedAt).toBe(1_700_000_500_000);
     expect(imported.archived).toBe(false);
-    expect(imported.chatId).toBe('-5037930746');
+    expect(imported.chatId).toBe('-1001111111111');
     expect(imported.options).toEqual([
       { text: 'Wed 12/16 | 8PM - 10PM | VB2', courtPrice: 240, isFallback: false },
       { text: FALLBACK_OPTION_TEXT, isFallback: true },
@@ -276,7 +276,7 @@ describe('normalizeLegacyPollForV2', () => {
     expect(imported.sessionPlayerOrder?.[0]).toEqual([bob.playerId, 'tg_42', cara.playerId]);
 
     // Deterministic across repeated calls
-    const importedAgain = normalizeLegacyPollForV2(legacyStopped, '-5037930746', {
+    const importedAgain = normalizeLegacyPollForV2(legacyStopped, '-1001111111111', {
       now: 1_700_000_500_000,
     });
     expect(importedAgain).toEqual(imported);
@@ -293,7 +293,7 @@ describe('normalizeLegacyPollForV2', () => {
       voterAnswers: {},
     };
 
-    const imported = normalizeLegacyPollForV2(legacyStoppedEmpty, '-5037930746', {
+    const imported = normalizeLegacyPollForV2(legacyStoppedEmpty, '-1001111111111', {
       now: 1_700_000_900_000,
       rawUpdates: [
         {

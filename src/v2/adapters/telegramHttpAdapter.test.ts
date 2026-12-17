@@ -25,7 +25,7 @@ describe('createTelegramHttpAdapter', () => {
             ok: true,
             result: {
               message_id: 777,
-              chat: { id: -5037930746 },
+              chat: { id: -1001111111111 },
               poll: {
                 id: 'poll-abc',
                 question: 'Play?',
@@ -45,14 +45,14 @@ describe('createTelegramHttpAdapter', () => {
 
     const res = await adapter.sendPoll({
       botToken: '123:ABC',
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Play?',
       options: ['Tue VB1', "Can't make it ❌"],
     });
 
     expect(capturedUrl).toBe('https://api.telegram.org/bot123:ABC/sendPoll');
     expect(capturedBody).toEqual({
-      chat_id: '-5037930746',
+      chat_id: '-1001111111111',
       question: 'Play?',
       options: [{ text: 'Tue VB1' }, { text: "Can't make it ❌" }],
       is_anonymous: false,
@@ -63,7 +63,7 @@ describe('createTelegramHttpAdapter', () => {
       data: {
         pollId: 'poll-abc',
         messageId: 777,
-        chatId: '-5037930746',
+        chatId: '-1001111111111',
       },
     });
   });
@@ -85,7 +85,7 @@ describe('createTelegramHttpAdapter', () => {
 
     const deletedResult = await deletedAdapter.editMessageText({
       botToken: 'tok',
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       messageId: 55,
       text: '<b>Updated</b>',
     });

@@ -12,7 +12,7 @@ function makeLivePoll(overrides: Partial<V2Poll> = {}): V2Poll {
   return {
     id: 'poll-1',
     messageId: 100,
-    chatId: '-5037930746',
+    chatId: '-1001111111111',
     question: 'Tuesday Volleyball',
     options: [
       { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 220, isFallback: false },
@@ -264,10 +264,10 @@ describe('voteSync — paginated getUpdates, locking, offset safety & stopPoll',
   });
 
   it('stopAndSnapshotPoll targets poll.chatId, runs final getUpdates refresh, freezes voters, and mirrors to legacy polls', async () => {
-    const boundChatId = '-1002692599988';
+    const boundChatId = '-1002222222222';
     const poll = makeLivePoll({ chatId: boundChatId, messageId: 555 });
     const adapters = createInMemoryAdapters({
-      telegramSettings: { tgBotToken: 'bot-token', tgChatId: '-5037930746', lastUpdateId: 0 },
+      telegramSettings: { tgBotToken: 'bot-token', tgChatId: '-1001111111111', lastUpdateId: 0 },
       v2Polls: [poll],
     });
 

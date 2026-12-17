@@ -2,12 +2,13 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryAdapters } from './adapters/inMemoryAdapters';
+import { ALLOWLISTED_EMAILS } from './constants';
 import type { Player, V2AppSettings, V2Poll } from './types';
 import { V2App } from './V2App';
 
 const ALLOWLISTED_USER = {
   uid: 'uid-admin',
-  email: 'shimopus@gmail.com',
+  email: ALLOWLISTED_EMAILS[0],
   emailVerified: true,
   displayName: 'Organizer',
 };
@@ -35,14 +36,14 @@ function readCurrentV2Players(
 }
 
 describe('V2App — Configurable Settings & Shared Bot Connection', () => {
-  it('displays exact seeded defaults and existing shared Bot Token when v2Settings/app is absent', async () => {
+  it('displays clean defaults (no personal/group data) and existing shared Bot Token when v2Settings/app is absent', async () => {
     const user = userEvent.setup();
     const adapters = createInMemoryAdapters({
       user: ALLOWLISTED_USER,
       v2Settings: null,
       telegramSettings: {
         tgBotToken: '123456:existing-shared-token',
-        tgChatId: '-5037930746',
+        tgChatId: '-1001111111111',
         lastUpdateId: 42,
       },
     });
@@ -57,17 +58,9 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
       '123456:existing-shared-token',
     );
 
-    // Two seeded target group chats, first selected active
-    expect(within(dialog).getByLabelText(/chat label for -5037930746/i)).toHaveValue('Test chat');
-    expect(within(dialog).getByLabelText(/chat label for -1002692599988/i)).toHaveValue(
-      'Сильный Состав',
-    );
-    expect(
-      within(dialog).getByRole('radio', { name: /select test chat as active chat/i }),
-    ).toBeChecked();
-    expect(
-      within(dialog).getByRole('radio', { name: /select сильный состав as active chat/i }),
-    ).not.toBeChecked();
+    // No personal/group saved chats seeded by default
+    expect(within(dialog).getByText(/no saved chats yet/i)).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/chat label for/i)).not.toBeInTheDocument();
 
     // Default hourly rate
     expect(within(dialog).getByLabelText(/default hourly rate/i)).toHaveValue(110);
@@ -89,19 +82,18 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
       'BBallB',
     ]);
 
-    // Payment Summary defaults
+    // Payment Summary defaults (generic title & template, empty fallback instructions)
     expect(within(dialog).getByLabelText(/payment summary title/i)).toHaveValue(
       '💰 Summary Payments',
     );
     expect(within(dialog).getByLabelText(/payment instructions template/i)).toHaveValue(
       'Деньги переводим по Zelle: {zelle}',
     );
-    expect(within(dialog).getByLabelText(/fallback payment instructions/i)).toHaveValue(
-      'Деньги переводим по Zelle: 6692045921',
-    );
+    expect(within(dialog).getByLabelText(/fallback payment instructions/i)).toHaveValue('');
 
-    // Organizer handle seeded
-    expect(within(dialog).getByText('@shimopus')).toBeInTheDocument();
+    // No personal organizer handles seeded
+    expect(within(dialog).getByText(/no organizers configured yet/i)).toBeInTheDocument();
+    expect(within(dialog).queryByRole('list', { name: /^organizers$/i })).not.toBeInTheDocument();
 
     // Default poll question
     expect(within(dialog).getByLabelText(/default poll question/i)).toHaveValue(
@@ -118,7 +110,19 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
     const user = userEvent.setup();
     const adapters = createInMemoryAdapters({
       user: ALLOWLISTED_USER,
-      v2Settings: null,
+      v2Settings: {
+        savedChats: [
+          { id: '-1001111111111', label: 'Test chat' },
+          { id: '-1002222222222', label: 'Main Group' },
+        ],
+        activeChatId: '-1001111111111',
+        defaultHourlyRate: 110,
+        courts: ['VB1'],
+        paymentSummaryTitle: '💰 Summary Payments',
+        paymentInstructions: '',
+        organizerHandles: [],
+        defaultPollQuestion: 'Play?',
+      },
       telegramSettings: { tgBotToken: '111:tok', lastUpdateId: 5 },
     });
 
@@ -128,7 +132,7 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
 
     // Reject duplicate chat ID with inline error
     await user.type(within(dialog).getByLabelText(/new chat label/i), 'Dup');
-    await user.type(within(dialog).getByLabelText(/new chat id/i), '-5037930746');
+    await user.type(within(dialog).getByLabelText(/new chat id/i), '-1001111111111');
     await user.click(within(dialog).getByRole('button', { name: /add chat/i }));
     expect(within(dialog).getByRole('alert')).toHaveTextContent(/already/i);
 
@@ -140,11 +144,11 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
     await user.click(within(dialog).getByRole('button', { name: /add chat/i }));
 
     // Rename the second seeded chat
-    const mainChatLabelInput = within(dialog).getByLabelText(/chat label for -1002692599988/i);
+    const mainChatLabelInput = within(dialog).getByLabelText(/chat label for -1002222222222/i);
     await user.clear(mainChatLabelInput);
     await user.type(mainChatLabelInput, 'Main Volleyball');
 
-    // Remove the currently active chat (-5037930746) — active should auto-fallback to first remaining
+    // Remove the currently active chat (-1001111111111) — active should auto-fallback to first remaining
     await user.click(within(dialog).getByRole('button', { name: /remove chat test chat/i }));
     expect(
       within(dialog).getByRole('radio', { name: /select main volleyball as active chat/i }),
@@ -163,7 +167,7 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
 
     const saved = readCurrentV2Settings(adapters);
     expect(saved?.savedChats).toEqual([
-      { id: '-1002692599988', label: 'Main Volleyball' },
+      { id: '-1002222222222', label: 'Main Volleyball' },
       { id: '-100999888777', label: 'Friday League' },
     ]);
     expect(saved?.activeChatId).toBe('-100999888777');
@@ -224,7 +228,19 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
     const user = userEvent.setup();
     const adapters = createInMemoryAdapters({
       user: ALLOWLISTED_USER,
-      v2Settings: null,
+      v2Settings: {
+        savedChats: [
+          { id: '-1001111111111', label: 'Test chat' },
+          { id: '-1002222222222', label: 'Main Group' },
+        ],
+        activeChatId: '-1001111111111',
+        defaultHourlyRate: 110,
+        courts: ['VB1', 'VB2', 'VB3', 'MS4', 'MS5', 'MS6', 'MS7', 'BBallA', 'BBallB'],
+        paymentSummaryTitle: '💰 Summary Payments',
+        paymentInstructions: 'Send via Zelle 555-0199',
+        organizerHandles: ['org_handle'],
+        defaultPollQuestion: 'Кто готов закоммититься на зал - голосуем! 🏐',
+      },
       v2Players: [
         {
           id: 'tg_101',
@@ -244,7 +260,7 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
       ],
       telegramSettings: {
         tgBotToken: '111:old-token',
-        tgChatId: '-1002692599988',
+        tgChatId: '-1002222222222',
         lastUpdateId: 777,
       },
     });
@@ -280,8 +296,8 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
     await user.type(searchInput, '202');
     await user.click(within(picker).getByRole('button', { name: /anna o/i }));
 
-    // Remove legacy seeded @shimopus
-    await user.click(within(dialog).getByRole('button', { name: /remove organizer @?shimopus/i }));
+    // Remove legacy seeded @org_handle
+    await user.click(within(dialog).getByRole('button', { name: /remove organizer @?org_handle/i }));
 
     // Edit Default Poll Question
     const questionInput = within(dialog).getByLabelText(/default poll question/i);
@@ -294,10 +310,10 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
     const saved = readCurrentV2Settings(adapters);
     expect(saved).toEqual({
       savedChats: [
-        { id: '-5037930746', label: 'Test chat' },
-        { id: '-1002692599988', label: 'Сильный Состав' },
+        { id: '-1001111111111', label: 'Test chat' },
+        { id: '-1002222222222', label: 'Main Group' },
       ],
-      activeChatId: '-5037930746',
+      activeChatId: '-1001111111111',
       defaultHourlyRate: 110,
       courts: ['VB1', 'VB2', 'VB3', 'MS4', 'MS5', 'MS6', 'MS7', 'BBallA', 'BBallB'],
       paymentSummaryTitle: '🏐 Weekly Court Split',
@@ -324,7 +340,7 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
     const sharedTelegram = await adapters.store.getTelegramSettings();
     expect(sharedTelegram).toEqual({
       tgBotToken: '987654:new-shared-token',
-      tgChatId: '-1002692599988',
+      tgChatId: '-1002222222222',
       defaultHourlyPrice: undefined,
       lastUpdateId: 777,
     });
@@ -349,7 +365,7 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
     expect(within(organizersList).getByText('@CoAdmin_VB')).toBeInTheDocument();
     expect(within(organizersList).getByText('Anna O')).toBeInTheDocument();
     expect(within(organizersList).getByText('ID: 202')).toBeInTheDocument();
-    expect(within(organizersList).queryByText('@shimopus')).not.toBeInTheDocument();
+    expect(within(organizersList).queryByText('@org_handle')).not.toBeInTheDocument();
     expect(within(reopened).getByLabelText(/default poll question/i)).toHaveValue(
       'Who is in for Thursday volleyball?',
     );
@@ -360,7 +376,7 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
     const stoppedPoll: V2Poll = {
       id: 'poll-org-13',
       messageId: 90,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Weekly Volleyball',
       options: [{ text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 120, isFallback: false }],
       createdAt: 1_000,
@@ -371,8 +387,8 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
         tg_1: {
           playerId: 'tg_1',
           telegramUserId: 1,
-          name: 'Shimo Legacy',
-          username: 'SHIMOPUS',
+          name: 'Org Legacy',
+          username: 'ORG_HANDLE',
           optionIds: [0],
           optionVotedAt: { 0: 1 },
         },
@@ -422,13 +438,13 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
       user: ALLOWLISTED_USER,
       // Legacy settings doc with only organizerHandles and no organizers field
       v2Settings: {
-        savedChats: [{ id: '-5037930746', label: 'Test chat' }],
-        activeChatId: '-5037930746',
+        savedChats: [{ id: '-1001111111111', label: 'Test chat' }],
+        activeChatId: '-1001111111111',
         defaultHourlyRate: 110,
         courts: ['VB1'],
         paymentSummaryTitle: '💰 Summary Payments',
         paymentInstructions: 'Pay via Zelle',
-        organizerHandles: ['shimopus'],
+        organizerHandles: ['org_handle'],
         defaultPollQuestion: 'Play?',
       },
       v2Polls: [stoppedPoll],
@@ -437,12 +453,12 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
 
     render(<V2App adapters={adapters} />);
 
-    // Open Settings -> legacy @shimopus is visible; create a new handle-less Player with Telegram ID 555666
+    // Open Settings -> legacy @org_handle is visible; create a new handle-less Player with Telegram ID 555666
     await user.click(screen.getByRole('button', { name: /settings/i }));
     const dialog = screen.getByRole('dialog', { name: /settings/i });
 
     const organizersList = within(dialog).getByRole('list', { name: /^organizers$/i });
-    expect(within(organizersList).getByText('@shimopus')).toBeInTheDocument();
+    expect(within(organizersList).getByText('@org_handle')).toBeInTheDocument();
 
     const picker = within(dialog).getByTestId('player-picker');
     await user.type(within(picker).getByLabelText(/manual player name/i), 'Boris Handleless');
@@ -455,15 +471,15 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
       expect(players.some((p) => p.id === 'tg_555666' && p.telegramUserId === 555666)).toBe(true);
     });
 
-    // Displayed in Organizers list alongside legacy @shimopus
+    // Displayed in Organizers list alongside legacy @org_handle
     expect(within(organizersList).getByText('Boris Handleless')).toBeInTheDocument();
     expect(within(organizersList).getByText('ID: 555666')).toBeInTheDocument();
-    expect(within(organizersList).getByText('@shimopus')).toBeInTheDocument();
+    expect(within(organizersList).getByText('@org_handle')).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole('button', { name: /save settings/i }));
     expect(screen.queryByRole('dialog', { name: /settings/i })).not.toBeInTheDocument();
 
-    // Open the Stopped poll and publish -> verify both Boris Handleless (by Telegram ID) and Shimo Legacy (by legacy organizerHandles) are auto-marked Paid (✅)
+    // Open the Stopped poll and publish -> verify both Boris Handleless (by Telegram ID) and Org Legacy (by legacy organizerHandles) are auto-marked Paid (✅)
     await user.click(screen.getByRole('button', { name: /weekly volleyball/i }));
     const pollDialog = screen.getByRole('dialog', { name: /weekly volleyball/i });
 
@@ -477,7 +493,7 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
     expect(summaryMsg.text).toContain(
       '<a href="tg://user?id=555666">Boris Handleless</a>: <b>$20.00</b> ✅',
     );
-    expect(summaryMsg.text).toContain('Shimo Legacy (@SHIMOPUS): <b>$20.00</b> ✅');
+    expect(summaryMsg.text).toContain('Org Legacy (@ORG_HANDLE): <b>$20.00</b> ✅');
     expect(summaryMsg.text).toContain('Charlie Regular (@charlie): <b>$20.00</b> ❌');
   });
 
@@ -486,21 +502,21 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
     const adapters = createInMemoryAdapters({
       user: ALLOWLISTED_USER,
       v2Settings: {
-        savedChats: [{ id: '-5037930746', label: 'Test chat' }],
-        activeChatId: '-5037930746',
+        savedChats: [{ id: '-1001111111111', label: 'Test chat' }],
+        activeChatId: '-1001111111111',
         defaultHourlyRate: 110,
         courts: ['VB1'],
         paymentSummaryTitle: '💰 Summary Payments',
         paymentInstructions: 'Pay via Zelle',
-        organizerHandles: ['shimopus'],
+        organizerHandles: ['org_handle'],
         defaultPollQuestion: 'Play?',
       },
       v2Players: [
         {
           id: 'tg_77',
           telegramUserId: 77,
-          name: 'Shimo Dir',
-          username: 'Shimopus',
+          name: 'Org Dir',
+          username: 'Org_Handle',
           createdAt: 100,
           updatedAt: 100,
         },
@@ -521,23 +537,23 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
 
     // Pressing Enter while searching Players must not submit/close SettingsModal
     const searchInput = within(picker).getByLabelText(/search players/i);
-    await user.type(searchInput, 'shimo{enter}');
+    await user.type(searchInput, 'org dir{enter}');
     expect(screen.getByRole('dialog', { name: /settings/i })).toBeInTheDocument();
 
-    // Selecting Shimo Dir (@Shimopus) supersedes legacy @shimopus without duplication
-    await user.click(within(picker).getByRole('button', { name: /shimo dir/i }));
+    // Selecting Org Dir (@Org_Handle) supersedes legacy @org_handle without duplication
+    await user.click(within(picker).getByRole('button', { name: /org dir/i }));
     const organizersList = within(dialog).getByRole('list', { name: /^organizers$/i });
     expect(within(organizersList).getAllByRole('listitem')).toHaveLength(1);
-    expect(within(organizersList).getByText('Shimo Dir')).toBeInTheDocument();
+    expect(within(organizersList).getByText('Org Dir')).toBeInTheDocument();
     expect(within(organizersList).queryByText(/legacy handle/i)).not.toBeInTheDocument();
 
-    // Pick Manual Captain (no handle, no Telegram ID), then remove Shimo Dir
+    // Pick Manual Captain (no handle, no Telegram ID), then remove Org Dir
     await user.clear(searchInput);
     await user.click(within(picker).getByRole('button', { name: /manual captain/i }));
-    await user.click(within(organizersList).getByRole('button', { name: /remove organizer shimo dir/i }));
+    await user.click(within(organizersList).getByRole('button', { name: /remove organizer org dir/i }));
 
-    // Shimo Dir should be selectable again in the picker after removal
-    expect(within(picker).getByRole('button', { name: /shimo dir/i })).toBeInTheDocument();
+    // Org Dir should be selectable again in the picker after removal
+    expect(within(picker).getByRole('button', { name: /org dir/i })).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole('button', { name: /save settings/i }));
 
@@ -656,7 +672,7 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
     // Enter trimmed phone on Alex, email on Anna, leave whitespace-only on Sam
     await user.type(
       within(dialog).getByLabelText(/zelle for alex organizer/i),
-      '  669-204-5921  ',
+      '  555-010-0000  ',
     );
     await user.type(
       within(dialog).getByLabelText(/zelle for anna collector/i),
@@ -683,7 +699,7 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
         name: 'Alex Organizer',
         username: 'alex_vb',
         telegramUserId: 101,
-        zelle: '669-204-5921',
+        zelle: '555-010-0000',
       },
       {
         playerId: 'tg_202',
@@ -710,7 +726,7 @@ describe('V2App — Configurable Settings & Shared Bot Connection', () => {
       'Zelle to {zelle} please',
     );
     expect(within(reopened).getByLabelText(/zelle for alex organizer/i)).toHaveValue(
-      '669-204-5921',
+      '555-010-0000',
     );
     expect(within(reopened).getByLabelText(/zelle for anna collector/i)).toHaveValue(
       'anna@volleyball.org',

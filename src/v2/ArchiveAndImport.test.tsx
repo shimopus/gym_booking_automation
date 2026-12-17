@@ -2,14 +2,14 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryAdapters } from './adapters/inMemoryAdapters';
-import { FALLBACK_OPTION_TEXT } from './constants';
+import { ALLOWLISTED_EMAILS, FALLBACK_OPTION_TEXT } from './constants';
 import { telegramPlayerId } from './domain/fcfsReplay';
 import type { AuthUser, LegacyPoll, V2Poll } from './types';
 import { V2App } from './V2App';
 
 const ORGANIZER: AuthUser = {
   uid: 'uid-organizer',
-  email: 'shimopus@gmail.com',
+  email: ALLOWLISTED_EMAILS[0],
   emailVerified: true,
   displayName: 'Organizer',
 };
@@ -22,7 +22,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
     const stoppedPoll: V2Poll = {
       id: 'poll-stopped',
       messageId: 101,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Wednesday Stopped Game',
       options: [{ text: 'Wed 12/16 | 8PM - 10PM | VB1', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
@@ -45,7 +45,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
     const finalizedPoll: V2Poll = {
       id: 'poll-finalized',
       messageId: 102,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Friday Finalized Game',
       options: [{ text: 'Fri 12/18 | 8PM - 10PM | VB2', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 9, 12, 0, 0),
@@ -146,7 +146,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
     const livePoll: V2Poll = {
       id: 'poll-live-archive',
       messageId: 205,
-      chatId: '-1002692599988',
+      chatId: '-1002222222222',
       question: 'Tuesday Live Game',
       options: [{ text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
@@ -199,7 +199,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
     // Telegram stopPoll was called for the poll's bound chatId & messageId
     expect(stopPollSpy).toHaveBeenCalledWith({
       botToken: 'bot-token',
-      chatId: '-1002692599988',
+      chatId: '-1002222222222',
       messageId: 205,
     });
 
@@ -239,7 +239,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
     const livePoll: V2Poll = {
       id: 'poll-live-fail',
       messageId: 300,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Live Poll Stop Failure',
       options: [{ text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
@@ -284,7 +284,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
     const archivedPoll: V2Poll = {
       id: 'poll-archived-bulk',
       messageId: 400,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Old Poll With 560 Updates',
       options: [{ text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 1, 12, 0, 0),
@@ -299,7 +299,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
     const otherActivePoll: V2Poll = {
       id: 'poll-keep',
       messageId: 401,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Keep This Poll',
       options: [{ text: 'Thu 12/17 | 8PM - 10PM | VB2', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
@@ -382,7 +382,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
     const existingV2Poll: V2Poll = {
       id: 'poll-already-v2',
       messageId: 500,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Already Imported Poll',
       options: [{ text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
@@ -409,7 +409,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
       sentSummaries: [
         {
           messageId: 999,
-          chatId: '-5037930746',
+          chatId: '-1001111111111',
           text: '<b>Summary</b>',
           users: [{ userId: 1, name: 'Alice', total: 20, paid: true }],
           timestamp: Date.UTC(2026, 11, 9, 18, 0, 0),
@@ -419,7 +419,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
 
     const adapters = createInMemoryAdapters({
       user: ORGANIZER,
-      telegramSettings: { tgBotToken: '', tgChatId: '-1002692599988', lastUpdateId: 0 },
+      telegramSettings: { tgBotToken: '', tgChatId: '-1002222222222', lastUpdateId: 0 },
       v2Polls: [existingV2Poll],
       legacyPolls: [legacyAlreadyImported, legacyFinalized],
     });
@@ -483,7 +483,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
       sentSummaries: [
         {
           messageId: 700,
-          chatId: '-1002692599988',
+          chatId: '-1002222222222',
           text: '<b>Summary</b>',
           users: [],
           timestamp: Date.UTC(2026, 11, 8, 18, 0, 0),
@@ -493,7 +493,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
 
     const adapters = createInMemoryAdapters({
       user: ORGANIZER,
-      telegramSettings: { tgBotToken: '', tgChatId: '-1002692599988', lastUpdateId: 20 },
+      telegramSettings: { tgBotToken: '', tgChatId: '-1002222222222', lastUpdateId: 20 },
       legacyPolls: [legacyLive, legacyStopped, legacyFinalized],
       rawUpdates: [
         {
@@ -527,7 +527,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
 
     // Target Chat ID is pre-filled from settings/telegram.tgChatId
     const chatIdInput = within(importDialog).getByLabelText(/target chat id/i);
-    expect(chatIdInput).toHaveValue('-1002692599988');
+    expect(chatIdInput).toHaveValue('-1002222222222');
 
     // Import the Live legacy poll using pre-filled tgChatId
     const liveRow = within(importDialog).getByTestId('legacy-import-row-legacy-live-1');
@@ -542,7 +542,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
 
     // Change Target Chat ID for the Stopped legacy poll, then import it
     await user.clear(chatIdInput);
-    await user.type(chatIdInput, '-5037930746');
+    await user.type(chatIdInput, '-1001111111111');
     const stoppedRow = within(importDialog).getByTestId('legacy-import-row-legacy-stopped-1');
     await user.click(within(stoppedRow).getByRole('button', { name: /^import$/i }));
 
@@ -583,12 +583,12 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
     unsub();
 
     const persistedLive = savedPolls.find((p) => p.id === 'legacy-live-1');
-    expect(persistedLive?.chatId).toBe('-1002692599988');
+    expect(persistedLive?.chatId).toBe('-1002222222222');
     expect(persistedLive?.options[0]?.courtPrice).toBe(220);
     expect(persistedLive?.options[1]).toEqual({ text: FALLBACK_OPTION_TEXT, isFallback: true });
 
     const persistedStopped = savedPolls.find((p) => p.id === 'legacy-stopped-1');
-    expect(persistedStopped?.chatId).toBe('-5037930746');
+    expect(persistedStopped?.chatId).toBe('-1001111111111');
     expect(persistedStopped?.options[0]?.courtPrice).toBe(180);
     expect(persistedStopped?.rosterPlayers?.tg_42?.telegramUserId).toBe(42);
 
@@ -608,7 +608,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
     const archivedStoppedPoll: V2Poll = {
       id: 'poll-archived-stopped-ro',
       messageId: 701,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Archived Stopped Inspection',
       options: [
         { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 90, isFallback: false },
@@ -649,7 +649,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
     const archivedFinalizedPoll: V2Poll = {
       id: 'poll-archived-finalized-ro',
       messageId: 702,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Archived Finalized Inspection',
       options: [{ text: 'Thu 12/17 | 8PM - 10PM | VB2', courtPrice: 120, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 9, 12, 0, 0),
@@ -671,7 +671,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
       sessionPlayerOrder: { 0: ['tg_1'] },
       paymentSummary: {
         messageId: 1001,
-        chatId: '-5037930746',
+        chatId: '-1001111111111',
         title: '💰 Summary Payments',
         instructions: 'Zelle: 555-1234',
         rows: [
@@ -776,7 +776,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
     const archivedMirroredPoll: V2Poll = {
       id: 'poll-mirrored-delete',
       messageId: 801,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Mirrored Poll To Delete',
       options: [{ text: 'Wed 12/16 | 8PM - 10PM | VB1', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
@@ -800,7 +800,7 @@ describe('V2App — Archive, Unarchive, Permanent Delete & Import from Legacy', 
 
     const adapters = createInMemoryAdapters({
       user: ORGANIZER,
-      telegramSettings: { tgBotToken: '', tgChatId: '-5037930746', lastUpdateId: 0 },
+      telegramSettings: { tgBotToken: '', tgChatId: '-1001111111111', lastUpdateId: 0 },
       v2Polls: [archivedMirroredPoll],
       legacyPolls: [legacyMirror],
     });

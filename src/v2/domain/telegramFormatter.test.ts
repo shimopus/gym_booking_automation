@@ -177,7 +177,7 @@ describe('telegramFormatter', () => {
     const basePoll: V2Poll = {
       id: 'poll-fmt-1',
       messageId: 10,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Weekly Volleyball',
       options: [
         { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 100, isFallback: false },
@@ -191,7 +191,7 @@ describe('telegramFormatter', () => {
           playerId: 'tg_1',
           telegramUserId: 1001,
           name: 'Zoe Organizer',
-          username: 'SHIMOPUS',
+          username: 'ORG_HANDLE',
           optionIds: [0, 1],
           optionVotedAt: { 0: 1, 1: 1 },
         },
@@ -218,7 +218,7 @@ describe('telegramFormatter', () => {
         calculation,
         {
           ...DEFAULT_V2_SETTINGS,
-          organizerHandles: ['@Shimopus', 'co_org'],
+          organizerHandles: ['@Org_Handle', 'co_org'],
         },
         '💰 Summary <Week 1>',
         'Zelle: 123 & memo "VB"',
@@ -244,7 +244,7 @@ describe('telegramFormatter', () => {
           '',
           'Alice &amp; Co: <b>$33.50</b> ❌',
           '<a href="tg://user?id=1002">Bob &lt;Middle&gt;</a>: <b>$33.50</b> ❌',
-          'Zoe Organizer (@SHIMOPUS): <b>$33.50</b> ✅',
+          'Zoe Organizer (@ORG_HANDLE): <b>$33.50</b> ✅',
           '',
           '<i>⚠️ Note: Some sessions had missing price data. Totals might be incomplete.</i>',
         ].join('\n'),
@@ -262,18 +262,22 @@ describe('telegramFormatter', () => {
         ],
       };
       const calculation = calculatePollRoster(pricedPoll);
-      const draft = buildInitialPaymentSummaryState(calculation, DEFAULT_V2_SETTINGS);
+      const draft = buildInitialPaymentSummaryState(calculation, {
+        ...DEFAULT_V2_SETTINGS,
+        paymentInstructions: 'Деньги переводим по Zelle: 555-0100',
+        organizerHandles: ['org_handle'],
+      });
 
       expect(draft.hasMissingPriceWarning).toBe(false);
       const html = formatPaymentSummaryHtml(draft);
       expect(html).toBe(
         [
           '<b>💰 Summary Payments</b>',
-          'Деньги переводим по Zelle: 6692045921',
+          'Деньги переводим по Zelle: 555-0100',
           '',
           'Alice &amp; Co: <b>$50.00</b> ❌',
           '<a href="tg://user?id=1002">Bob &lt;Middle&gt;</a>: <b>$50.00</b> ❌',
-          'Zoe Organizer (@SHIMOPUS): <b>$50.00</b> ✅',
+          'Zoe Organizer (@ORG_HANDLE): <b>$50.00</b> ✅',
           '',
         ].join('\n'),
       );
@@ -329,7 +333,7 @@ describe('telegramFormatter', () => {
             playerId: 'tg_4004',
             telegramUserId: 4004,
             name: 'Dan Legacy Handle Org',
-            username: 'SHIMOPUS',
+            username: 'ORG_HANDLE',
             optionIds: [0],
             optionVotedAt: { 0: 4 },
           },
@@ -347,7 +351,7 @@ describe('telegramFormatter', () => {
       const calculation = calculatePollRoster(pollWithMixedOrganizers);
       const draft = buildInitialPaymentSummaryState(calculation, {
         ...DEFAULT_V2_SETTINGS,
-        organizerHandles: ['shimopus'],
+        organizerHandles: ['org_handle'],
         organizers: [
           { playerId: 'manual_org', name: 'Anna Manual Org' },
           { playerId: 'legacy_2002', name: 'Boris Handleless Org', telegramUserId: 2002 },
@@ -411,10 +415,10 @@ describe('telegramFormatter', () => {
       expect(
         renderPaymentInstructions(
           'Деньги переводим по Zelle: {zelle}',
-          '  669-204-5921  ',
+          '  555-010-0000  ',
           'Fallback instructions',
         ),
-      ).toBe('Деньги переводим по Zelle: 669-204-5921');
+      ).toBe('Деньги переводим по Zelle: 555-010-0000');
 
       expect(
         renderPaymentInstructions(

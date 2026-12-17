@@ -51,6 +51,7 @@ export default function App() {
     setTgChatId,
     defaultHourlyPrice,
     setDefaultHourlyPrice,
+    savedChats,
     activePolls,
     isRefreshingPolls,
     isSendingPoll,
@@ -437,6 +438,7 @@ export default function App() {
         setTgChatId={setTgChatId}
         defaultHourlyPrice={defaultHourlyPrice}
         setDefaultHourlyPrice={setDefaultHourlyPrice}
+        savedChats={savedChats}
         handleSaveSettings={handleSaveSettings}
       />
 

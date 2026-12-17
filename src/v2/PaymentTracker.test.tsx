@@ -2,14 +2,14 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryAdapters } from './adapters/inMemoryAdapters';
-import { FALLBACK_OPTION_TEXT } from './constants';
+import { ALLOWLISTED_EMAILS, FALLBACK_OPTION_TEXT } from './constants';
 import { formatPaymentSummaryHtml } from './domain/telegramFormatter';
 import type { AuthUser, Player, V2Poll } from './types';
 import { V2App } from './V2App';
 
 const ORGANIZER: AuthUser = {
   uid: 'uid-organizer',
-  email: 'shimopus@gmail.com',
+  email: ALLOWLISTED_EMAILS[0],
   emailVerified: true,
   displayName: 'Organizer',
 };
@@ -41,14 +41,14 @@ async function createSeededFinalizedWorkspace(options?: {
       playerId: 'tg_303',
       telegramUserId: 303,
       name: 'Zoe Organizer',
-      username: 'shimopus',
+      username: 'org_handle',
       amount: 25,
       paid: true,
     },
   ];
 
   const title = '💰 Summary Payments';
-  const instructions = 'Деньги переводим по Zelle: 6692045921';
+  const instructions = 'Деньги переводим по Zelle: 555-0100';
   const renderedText = formatPaymentSummaryHtml({
     title,
     instructions,
@@ -76,7 +76,7 @@ async function createSeededFinalizedWorkspace(options?: {
       id: 'tg_303',
       telegramUserId: 303,
       name: 'Zoe Organizer',
-      username: 'shimopus',
+      username: 'org_handle',
       createdAt: 100,
       updatedAt: 100,
     },
@@ -99,7 +99,7 @@ async function createSeededFinalizedWorkspace(options?: {
 
   const sentSummary = await adapters.telegram.sendMessage({
     botToken: 'bot-token',
-    chatId: '-1002692599988',
+    chatId: '-1002222222222',
     text: renderedText,
     parseMode: 'HTML',
   });
@@ -110,7 +110,7 @@ async function createSeededFinalizedWorkspace(options?: {
   const poll: V2Poll = {
     id: 'poll-finalized-e2e',
     messageId: 777,
-    chatId: '-1002692599988',
+    chatId: '-1002222222222',
     question: 'Friday Night Volleyball',
     options: [
       { text: 'Fri 12/18 | 8PM - 10PM | VB1', courtPrice: 80, isFallback: false },
@@ -141,7 +141,7 @@ async function createSeededFinalizedWorkspace(options?: {
         playerId: 'tg_303',
         telegramUserId: 303,
         name: 'Zoe Organizer',
-        username: 'shimopus',
+        username: 'org_handle',
         optionIds: [0],
         optionVotedAt: { 0: 3 },
       },
@@ -157,7 +157,7 @@ async function createSeededFinalizedWorkspace(options?: {
       {
         optionIndex: 0,
         messageId: 999,
-        chatId: '-1002692599988',
+        chatId: '-1002222222222',
         text: '<b>Fri 12/18 | 8PM - 10PM | VB1</b>\n\n1. Alice &lt;Ace&gt; (@alice)\n',
         sentAt: Date.UTC(2026, 11, 10, 16, 0, 0),
       },
@@ -223,10 +223,10 @@ describe('V2App — Live Payment Tracker (#10)', () => {
 
     const [summaryMsg] = adapters.controls.getSentMessages();
     expect(summaryMsg.messageId).toBe(summaryMessageId);
-    expect(summaryMsg.chatId).toBe('-1002692599988');
+    expect(summaryMsg.chatId).toBe('-1002222222222');
     expect(summaryMsg.text).toContain('Alice &lt;Ace&gt; (@alice): <b>$25.00</b> ✅');
     expect(summaryMsg.text).toContain('<a href="tg://user?id=202">Bob &amp; Co</a>: <b>$30.00</b> ❌');
-    expect(summaryMsg.text).toContain('Zoe Organizer (@shimopus): <b>$25.00</b> ✅');
+    expect(summaryMsg.text).toContain('Zoe Organizer (@org_handle): <b>$25.00</b> ✅');
     expect(summaryMsg.text).not.toContain('Total to collect');
     expect(summaryMsg.text).not.toContain('$80.00');
   });
@@ -325,7 +325,7 @@ describe('V2App — Live Payment Tracker (#10)', () => {
     const latestMessage = adapters.controls.getSentMessages()[0].text;
     expect(latestMessage).toContain('<a href="tg://user?id=101">Alicia &lt;Star&gt;</a>: <b>$40.00</b> ❌');
     expect(latestMessage).toContain('<a href="tg://user?id=202">Bob &amp; Co</a>: <b>$30.00</b> ❌');
-    expect(latestMessage).toContain('Zoe Organizer (@shimopus): <b>$25.00</b> ✅');
+    expect(latestMessage).toContain('Zoe Organizer (@org_handle): <b>$25.00</b> ✅');
     expect(latestMessage).not.toContain('Total to collect');
     expect(latestMessage).not.toContain('$95.00');
 
@@ -521,7 +521,7 @@ describe('V2App — Live Payment Tracker (#10)', () => {
       expect(adapters.controls.getSentMessages()[1].editCount).toBe(1);
     });
     expect(adapters.controls.getSentMessages()[1].text).toContain(
-      'Zoe Organizer (@shimopus): <b>$25.00</b> ❌',
+      'Zoe Organizer (@org_handle): <b>$25.00</b> ❌',
     );
     expect(within(dialog).queryByTestId('payment-sync-error')).not.toBeInTheDocument();
   });
@@ -660,7 +660,7 @@ describe('V2App — Live Payment Tracker (#10)', () => {
     });
     expect(latestPlayers.find((p) => p.id === 'tg_202')?.telegramUserId).toBe(202);
     expect(adapters.controls.getSentMessages()[0].text).toContain('Alice &lt;Ace&gt; (@alice): <b>$25.00</b> ❌');
-    expect(adapters.controls.getSentMessages()[0].text).toContain('Zoe Organizer (@shimopus): <b>$25.00</b> ✅');
+    expect(adapters.controls.getSentMessages()[0].text).toContain('Zoe Organizer (@org_handle): <b>$25.00</b> ✅');
 
     // 6. Add a new manual Player with a numeric Telegram User ID (and no @handle) in Payment Tracker
     await user.click(within(dialog).getByRole('button', { name: /Add Player/i }));

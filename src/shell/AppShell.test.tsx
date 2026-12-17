@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createInMemoryAdapters } from '../v2/adapters/inMemoryAdapters';
+import { ALLOWLISTED_EMAILS } from '../v2/constants';
 import { V2App } from '../v2/V2App';
 import { AppShell } from './AppShell';
 import { APP_VERSION_STORAGE_KEY } from './versionStorage';
@@ -181,7 +182,7 @@ describe('AppShell — Dual-App Switcher & Single-Mount Isolation', () => {
     const adapters = createInMemoryAdapters({
       user: {
         uid: 'uid-admin',
-        email: 'shimopus@gmail.com',
+        email: ALLOWLISTED_EMAILS[0],
         emailVerified: true,
         displayName: 'Admin',
       },
@@ -200,7 +201,7 @@ describe('AppShell — Dual-App Switcher & Single-Mount Isolation', () => {
     expect(adapters.controls.getProtectedSubscriptionCount()).toBe(0);
 
     await user.click(screen.getByRole('button', { name: /^new$/i }));
-    expect(await screen.findByText('shimopus@gmail.com')).toBeInTheDocument();
+    expect(await screen.findByText(ALLOWLISTED_EMAILS[0])).toBeInTheDocument();
     expect(adapters.controls.getProtectedSubscriptionCount()).toBeGreaterThan(0);
 
     await user.click(screen.getByRole('button', { name: /^legacy$/i }));

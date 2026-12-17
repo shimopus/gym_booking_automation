@@ -2,13 +2,13 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryAdapters } from './adapters/inMemoryAdapters';
-import { FALLBACK_OPTION_TEXT } from './constants';
+import { ALLOWLISTED_EMAILS, FALLBACK_OPTION_TEXT } from './constants';
 import type { AuthUser, Player, V2Poll } from './types';
 import { V2App } from './V2App';
 
 const ORGANIZER: AuthUser = {
   uid: 'uid-organizer',
-  email: 'shimopus@gmail.com',
+  email: ALLOWLISTED_EMAILS[0],
   emailVerified: true,
   displayName: 'Organizer',
 };
@@ -18,7 +18,7 @@ describe('V2App — Central Player Directory & Unified Post-Stop Roster Preparat
     const livePoll: V2Poll = {
       id: 'poll-dir-sync',
       messageId: 100,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Directory Sync Game',
       options: [{ text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
@@ -95,7 +95,7 @@ describe('V2App — Central Player Directory & Unified Post-Stop Roster Preparat
     const stoppedPoll: V2Poll = {
       id: 'poll-stopped-calc',
       messageId: 200,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Stopped Roster Math',
       options: [
         { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 100, isFallback: false },
@@ -219,7 +219,7 @@ describe('V2App — Central Player Directory & Unified Post-Stop Roster Preparat
     const stoppedPoll: V2Poll = {
       id: 'poll-roster-edit',
       messageId: 300,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Roster Editing Game',
       options: [
         { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 110, isFallback: false },
@@ -407,7 +407,7 @@ describe('V2App — Central Player Directory & Unified Post-Stop Roster Preparat
     const stoppedPoll: V2Poll = {
       id: 'poll-missing-price',
       messageId: 400,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'TBD Price Game',
       options: [{ text: 'Fri 12/18 | 8PM - 10PM | VB3', courtPrice: 220, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
@@ -453,7 +453,7 @@ describe('V2App — Central Player Directory & Unified Post-Stop Roster Preparat
     const stoppedPoll: V2Poll = {
       id: 'poll-async-price',
       messageId: 401,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Async Latency Price Game',
       options: [{ text: 'Sat 12/19 | 8PM - 10PM | VB1', courtPrice: 100, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 10, 12, 0, 0),
@@ -546,7 +546,7 @@ describe('V2App — Central Player Directory & Unified Post-Stop Roster Preparat
     const stoppedPoll: V2Poll = {
       id: 'poll-manual-tgid',
       messageId: 500,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Manual Telegram ID Game',
       options: [
         { text: 'Tue 12/15 | 8PM - 10PM | VB1', courtPrice: 90, isFallback: false },
@@ -572,7 +572,7 @@ describe('V2App — Central Player Directory & Unified Post-Stop Roster Preparat
     const livePoll: V2Poll = {
       id: 'poll-future-vote',
       messageId: 501,
-      chatId: '-5037930746',
+      chatId: '-1001111111111',
       question: 'Future Vote Poll',
       options: [{ text: 'Sat 12/19 | 8PM - 10PM | VB1', courtPrice: 90, isFallback: false }],
       createdAt: Date.UTC(2026, 11, 11, 12, 0, 0),

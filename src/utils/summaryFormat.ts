@@ -1,4 +1,39 @@
 import { SentSummary } from '../types';
+import { resolveDefaultPaymentInstructions } from '../v2/domain/settings';
+import { escapeTelegramHtml, isOrganizerPlayer } from '../v2/domain/telegramFormatter';
+import type { V2AppSettings } from '../v2/types';
+
+/**
+ * Builds the Telegram HTML Payment Summary header for Legacy from resolved v2 settings.
+ */
+export function buildLegacySummaryHeader(
+  settings: Pick<
+    V2AppSettings,
+    | 'paymentSummaryTitle'
+    | 'paymentInstructions'
+    | 'paymentInstructionsTemplate'
+    | 'organizers'
+    | 'defaultCollectorPlayerId'
+  >,
+): string {
+  const title = settings.paymentSummaryTitle.trim() || '💰 Summary Payments';
+  const instructions = resolveDefaultPaymentInstructions(settings).trim();
+  const titleLine = `<b>${escapeTelegramHtml(title)}</b>`;
+  return instructions ? `${titleLine}\n${escapeTelegramHtml(instructions)}` : titleLine;
+}
+
+/**
+ * Returns true if a Legacy Telegram voter matches any configured Organizer in v2 settings.
+ */
+export function isLegacyOrganizerUser(
+  user: { userId?: number; username?: string },
+  settings: Pick<V2AppSettings, 'organizerHandles' | 'organizers'>,
+): boolean {
+  return isOrganizerPlayer(
+    { telegramUserId: user.userId, username: user.username },
+    settings,
+  );
+}
 
 /**
  * Extracts the header (everything before the user list) and footer (everything after)
@@ -10,7 +45,7 @@ export function extractSummaryHeaderAndFooter(
 ): { header: string; footer: string } {
   if (!existingText || !existingText.trim()) {
     return {
-      header: `<b>💰 Summary Payments</b>\nДеньги переводим по Zelle: 6692045921`,
+      header: `<b>💰 Summary Payments</b>`,
       footer: ''
     };
   }
@@ -68,7 +103,7 @@ export function extractSummaryHeaderAndFooter(
   const footer = lines.slice(lastUserLineIdx + 1).join('\n').trimStart();
 
   return {
-    header: header || `<b>💰 Summary Payments</b>\nДеньги переводим по Zelle: 6692045921`,
+    header: header || `<b>💰 Summary Payments</b>`,
     footer
   };
 }
