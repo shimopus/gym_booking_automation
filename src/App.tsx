@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Send, Plus, X, Loader2, CalendarDays, Edit3 } from 'lucide-react';
-import { auth } from './firebase';
+import { Send, Plus, X, Loader2, Edit3, LogIn, LogOut, ShieldAlert } from 'lucide-react';
+import { auth, signIn, logOut } from './firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { ActivePoll } from './types';
 import { buildPollOptionText } from './utils';
+import { isAllowlistedUser } from './v2/constants';
+import type { AuthUser } from './v2/types';
 import { SettingsModal } from './components/SettingsModal';
 import { Header } from './components/Header';
 import { ActivePollsTab } from './components/ActivePollsTab';
@@ -21,9 +23,21 @@ export interface StructuredOption {
   courtName: string;
 }
 
+function toAuthUser(user: any): AuthUser | null {
+  if (!user) return null;
+  return {
+    uid: String(user.uid ?? ''),
+    email: typeof user.email === 'string' ? user.email : null,
+    emailVerified: Boolean(user.emailVerified),
+    displayName: typeof user.displayName === 'string' ? user.displayName : null,
+  };
+}
+
 export default function App() {
   const [user, setUser] = useState<any>(null);
   const [isAuthReady, setIsAuthReady] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
   const [activeTab, setActiveTab] = useState<'polls' | 'create' | 'editor'>('polls');
   const [showSettings, setShowSettings] = useState(false);
   const [pollQuestion, setPollQuestion] = useState("Кто готов закоммититься на зал - голосуем! 🏐");
@@ -49,6 +63,8 @@ export default function App() {
     setTgBotToken,
     tgChatId,
     setTgChatId,
+    effectiveTgChatId,
+    isSettingsLoaded,
     defaultHourlyPrice,
     setDefaultHourlyPrice,
     savedChats,
@@ -87,13 +103,31 @@ export default function App() {
     updateVoterOrder
   } = useTelegram(user, isAuthReady);
 
+  const authUser = toAuthUser(user);
+  const isAuthorized = isAuthReady && isAllowlistedUser(authUser);
+  const hasBotToken = Boolean(tgBotToken.trim());
+  const hasActivePolls = activePolls.length > 0;
+
   useMigration(user, isAuthReady);
 
   useEffect(() => {
-    if (activeTab === 'polls') {
-      refreshPolls();
+    if (!isAuthorized) {
+      setShowSettings(false);
+      setSelectedPollForDetails(null);
+      setEditingLineup(null);
+      setEditingSummary(null);
+      setIsConfirmingSend(false);
+      setShowPollDetails(true);
+      setIgnoreVoteLimit(false);
     }
-  }, [activeTab]);
+  }, [isAuthorized]);
+
+  useEffect(() => {
+    if (!isAuthorized || activeTab !== 'polls' || !isSettingsLoaded || !hasBotToken || !hasActivePolls) {
+      return;
+    }
+    void refreshPolls();
+  }, [isAuthorized, activeTab, isSettingsLoaded, hasBotToken, hasActivePolls, refreshPolls]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (u) => {
@@ -119,21 +153,139 @@ export default function App() {
   }, [selectedPollForDetails?.id]);
 
   const handleSaveSettings = async () => {
-    if (user) {
-      try {
-        const { doc, setDoc } = await import('firebase/firestore');
-        const { db } = await import('./firebase');
-        await setDoc(doc(db, 'settings', 'telegram'), {
-          tgBotToken,
-          tgChatId,
-          defaultHourlyPrice,
-        }, { merge: true });
-      } catch (err) {
-        console.error('Failed to save settings to Firebase', err);
-      }
+    if (!isAuthorized || !isSettingsLoaded) {
+      return;
     }
-    setShowSettings(false);
+    try {
+      const { doc, setDoc } = await import('firebase/firestore');
+      const { db } = await import('./firebase');
+      await setDoc(doc(db, 'settings', 'telegram'), {
+        tgBotToken,
+        tgChatId,
+        defaultHourlyPrice,
+      }, { merge: true });
+      setShowSettings(false);
+    } catch (err) {
+      console.error('Failed to save settings to Firebase', err);
+    }
   };
+
+  const handleSignIn = async () => {
+    setAuthError(null);
+    setIsSigningIn(true);
+    try {
+      await signIn();
+    } catch (err: any) {
+      setAuthError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAuthError(null);
+    await logOut();
+  };
+
+  if (!isAuthReady) {
+    return (
+      <div className="min-h-screen bg-neutral-50 p-4 md:p-8 flex items-center justify-center font-sans text-neutral-900">
+        <div className="flex items-center gap-2 text-sm font-medium text-neutral-500">
+          <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+          Checking session...
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-neutral-50 p-4 md:p-8 flex items-center justify-center font-sans text-neutral-900">
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-neutral-200 p-8 text-center space-y-6">
+          <div className="space-y-1">
+            <h1 className="text-2xl font-bold tracking-tight text-neutral-900">
+              Volleyball Court Bot
+            </h1>
+            <p className="text-sm font-medium text-neutral-500">Telegram Poll Manager</p>
+          </div>
+
+          <p className="text-sm text-neutral-600">
+            Sign in with an authorized organizer Google account to manage weekly polls, lineups, and
+            payments.
+          </p>
+
+          {authError && (
+            <div
+              role="alert"
+              className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700 text-left"
+            >
+              {authError}
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={isSigningIn}
+            onClick={() => {
+              void handleSignIn();
+            }}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-indigo-600 rounded-xl hover:bg-indigo-700 disabled:opacity-60 transition-colors shadow-sm"
+          >
+            {isSigningIn ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <LogIn className="w-4 h-4" />
+            )}
+            Sign In with Google
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAllowlistedUser(authUser)) {
+    return (
+      <div className="min-h-screen bg-neutral-50 p-4 md:p-8 flex items-center justify-center font-sans text-neutral-900">
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-neutral-200 p-8 text-center space-y-5">
+          <div className="mx-auto w-12 h-12 rounded-2xl bg-red-50 border border-red-100 flex items-center justify-center text-red-600">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+
+          <div className="space-y-1.5">
+            <h1 className="text-xl font-bold tracking-tight text-neutral-900">
+              Access Restricted
+            </h1>
+            <p className="text-sm text-neutral-600">
+              {authUser?.email ? (
+                <>
+                  The account <span className="font-semibold text-neutral-800">{authUser.email}</span>{' '}
+                  is not authorized to access Volleyball Court Bot.
+                </>
+              ) : (
+                'This account is not authorized to access Volleyball Court Bot.'
+              )}
+            </p>
+            {!authUser?.emailVerified && (
+              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2">
+                A verified Google email address is required.
+              </p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              void handleSignOut();
+            }}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-neutral-700 bg-white border border-neutral-200 rounded-xl hover:bg-neutral-50 transition-colors shadow-sm"
+          >
+            <LogOut className="w-4 h-4" />
+            Sign Out
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const handleSendPollSubmit = () => {
     setSendPollError?.(null);
@@ -420,7 +572,7 @@ export default function App() {
             ) : (
               <TelegramMessageEditor
                 tgBotToken={tgBotToken}
-                tgChatId={tgChatId}
+                tgChatId={effectiveTgChatId}
                 activePolls={activePolls}
                 onMessageUpdated={handleTelegramMessageUpdated}
               />
@@ -439,6 +591,7 @@ export default function App() {
         defaultHourlyPrice={defaultHourlyPrice}
         setDefaultHourlyPrice={setDefaultHourlyPrice}
         savedChats={savedChats}
+        isSettingsLoaded={isSettingsLoaded}
         handleSaveSettings={handleSaveSettings}
       />
 

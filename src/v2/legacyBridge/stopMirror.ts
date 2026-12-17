@@ -78,6 +78,7 @@ export function buildLegacyStoppedPoll(poll: V2Poll): LegacyPoll {
   return {
     id: poll.id,
     messageId: poll.messageId,
+    ...(poll.chatId ? { chatId: poll.chatId } : {}),
     question: poll.question,
     options,
     createdAt: poll.createdAt,

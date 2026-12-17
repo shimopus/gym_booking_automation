@@ -603,9 +603,17 @@ function V2Workspace({
   };
 
   const handleSaveSettings = async (nextSettings: V2AppSettings, nextBotToken: string) => {
+    const trimmedActiveChatId = nextSettings.activeChatId.trim();
+    const hasExistingLegacyChatId = Boolean(telegramSettings?.tgChatId?.trim());
+    const telegramPatch: Partial<SharedTelegramSettings> = {
+      tgBotToken: nextBotToken,
+      ...(trimmedActiveChatId && !hasExistingLegacyChatId
+        ? { tgChatId: trimmedActiveChatId }
+        : {}),
+    };
     await Promise.all([
       adapters.store.saveV2Settings(nextSettings),
-      adapters.store.saveTelegramSettings({ tgBotToken: nextBotToken }),
+      adapters.store.saveTelegramSettings(telegramPatch),
     ]);
   };
 
