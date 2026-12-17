@@ -12,6 +12,7 @@ interface SettingsModalProps {
   defaultHourlyPrice: number;
   setDefaultHourlyPrice: (p: number) => void;
   savedChats?: SavedChat[];
+  isSettingsLoaded?: boolean;
   handleSaveSettings: () => void;
 }
 
@@ -25,6 +26,7 @@ export function SettingsModal({
   defaultHourlyPrice,
   setDefaultHourlyPrice,
   savedChats = [],
+  isSettingsLoaded = true,
   handleSaveSettings
 }: SettingsModalProps) {
   if (!showSettings) return null;
@@ -42,6 +44,11 @@ export function SettingsModal({
           </button>
         </div>
         <div className="p-6 space-y-6 max-h-[80vh] overflow-y-auto">
+          {!isSettingsLoaded && (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs font-medium text-amber-800">
+              Loading settings from Firestore... Please wait before saving.
+            </div>
+          )}
           <section className="space-y-4">
             <h4 className="text-sm font-bold text-neutral-400 uppercase tracking-wider">Telegram Notifications</h4>
             <div>
@@ -51,7 +58,8 @@ export function SettingsModal({
                 type="password" 
                 value={tgBotToken}
                 onChange={e => setTgBotToken(e.target.value)}
-                className="w-full p-2.5 border border-neutral-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                disabled={!isSettingsLoaded}
+                className="w-full p-2.5 border border-neutral-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none disabled:bg-neutral-100 disabled:text-neutral-500"
                 placeholder="123456789:ABCdefGHIjklMNOpqrsTUVwxyz"
               />
             </div>
@@ -62,7 +70,8 @@ export function SettingsModal({
                   id="legacy-chat-id"
                   value={tgChatId}
                   onChange={e => setTgChatId(e.target.value)}
-                  className="w-full p-2.5 border border-neutral-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white"
+                  disabled={!isSettingsLoaded}
+                  className="w-full p-2.5 border border-neutral-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white disabled:bg-neutral-100 disabled:text-neutral-500"
                 >
                   <option value="">Select a chat...</option>
                   {savedChats.map((chat) => (
@@ -80,7 +89,8 @@ export function SettingsModal({
                   type="text"
                   value={tgChatId}
                   onChange={e => setTgChatId(e.target.value)}
-                  className="w-full p-2.5 border border-neutral-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white"
+                  disabled={!isSettingsLoaded}
+                  className="w-full p-2.5 border border-neutral-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white disabled:bg-neutral-100 disabled:text-neutral-500"
                   placeholder="e.g. -1001234567890"
                 />
               )}
@@ -92,7 +102,8 @@ export function SettingsModal({
                 type="number" 
                 value={defaultHourlyPrice}
                 onChange={e => setDefaultHourlyPrice(parseFloat(e.target.value) || 0)}
-                className="w-full p-2.5 border border-neutral-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white font-medium"
+                disabled={!isSettingsLoaded}
+                className="w-full p-2.5 border border-neutral-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white font-medium disabled:bg-neutral-100 disabled:text-neutral-500"
               />
             </div>
           </section>
@@ -100,7 +111,8 @@ export function SettingsModal({
           <div className="flex gap-3 pt-2">
             <button
               onClick={handleSaveSettings}
-              className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-medium transition-colors flex items-center justify-center gap-2"
+              disabled={!isSettingsLoaded}
+              className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-medium transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
             >
               Save & Close
             </button>

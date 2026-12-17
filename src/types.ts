@@ -26,7 +26,7 @@ export interface SentSummary {
   text: string;
   header?: string;
   users: {
-    userId: number;
+    userId?: number;
     name: string;
     username?: string;
     total: number;
@@ -59,6 +59,7 @@ export interface BotMessage {
 export interface ActivePoll {
   id: string;
   messageId: number;
+  chatId?: string;
   question: string;
   options: PollOption[];
   totalVoterCount?: number;

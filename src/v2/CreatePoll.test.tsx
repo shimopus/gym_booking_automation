@@ -156,6 +156,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     expect(legacyPolls[0]).toEqual({
       id: sentPolls[0].pollId,
       messageId: sentPolls[0].messageId,
+      chatId: '-1001111111111',
       question: 'Кто готов закоммититься на зал - голосуем! 🏐',
       options: [
         { text: 'Tue 12/15 | 8PM - 10PM | VB1', price2h: 220 },

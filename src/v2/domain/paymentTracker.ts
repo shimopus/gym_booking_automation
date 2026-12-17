@@ -1,4 +1,5 @@
 import type { RuntimeAdapters, TelegramErrorCode } from '../adapters/types';
+import { mirrorPublishedPollToLegacy } from '../legacyBridge';
 import type {
   PaymentSummaryRow,
   PaymentSummaryState,
@@ -274,6 +275,12 @@ async function commitAndSyncPaymentSummary(
       status: 'unchanged',
       poll: committed ?? observedPoll,
     };
+  }
+
+  try {
+    await mirrorPublishedPollToLegacy(adapters.store, committed);
+  } catch {
+    // Isolated: Legacy mirror failure must never block or fail v2 Payment Summary mutations.
   }
 
   let telegramSettings: SharedTelegramSettings;
@@ -726,6 +733,12 @@ export async function resendPaymentSummary(
       poll: loadedPoll,
       error: 'Failed to update Payment Summary after re-sending.',
     };
+  }
+
+  try {
+    await mirrorPublishedPollToLegacy(adapters.store, committed);
+  } catch {
+    // Isolated: Legacy mirror failure must never block or fail v2 Payment Summary re-sends.
   }
 
   // If another organizer committed an edit while `sendMessage` was in flight, sync the fresh message.

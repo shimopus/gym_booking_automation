@@ -1,10 +1,9 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { collection, doc, onSnapshot, query, where, getDocs } from 'firebase/firestore';
-import { db, auth } from '../firebase';
+import { db } from '../firebase';
 import { ActivePoll, PollOption, VoterInfo, SentSummary, SentLineup } from '../types';
 import { 
   savePollToFirebase, 
-  deletePollFromFirebase, 
   softDeletePollToFirebase, 
   restorePollInFirebase, 
   permanentlyDeletePollFromFirebase, 
@@ -17,15 +16,117 @@ import {
   toggleUserPaidInSummaryText, 
   buildSummaryMessageText 
 } from '../utils/summaryFormat';
+import { FALLBACK_OPTION_TEXT, isAllowlistedUser } from '../v2/constants';
 import { resolveV2Settings } from '../v2/domain/settings';
 import { isOrganizerPlayer } from '../v2/domain/telegramFormatter';
-import type { V2AppSettings } from '../v2/types';
+import type { AuthUser, V2AppSettings } from '../v2/types';
+
+const MAX_PAGES_PER_SYNC = 50;
+const TELEGRAM_REQUEST_TIMEOUT_MS = 15_000;
+
+function toAuthUser(user: any): AuthUser | null {
+  if (!user) return null;
+  return {
+    uid: String(user.uid ?? ''),
+    email: typeof user.email === 'string' ? user.email : null,
+    emailVerified: Boolean(user.emailVerified),
+    displayName: typeof user.displayName === 'string' ? user.displayName : null,
+  };
+}
+
+function replayLegacyVoterAnswers(updates: any[]): { [userId: number]: VoterInfo } {
+  const sortedUpdates = [...updates].sort((a, b) => (a.update_id || 0) - (b.update_id || 0));
+  const voterAnswers: { [userId: number]: VoterInfo } = {};
+
+  sortedUpdates.forEach(update => {
+    const au = update?.poll_answer;
+    if (!au) return;
+
+    let userId: number;
+    let name: string;
+    let username: string | undefined;
+
+    if (au.user && typeof au.user.id === 'number' && Number.isFinite(au.user.id)) {
+      userId = au.user.id;
+      username = typeof au.user.username === 'string' ? au.user.username.replace(/^@+/, '') : undefined;
+      name =
+        [au.user.first_name, au.user.last_name].filter(Boolean).join(' ') ||
+        username ||
+        `User ${userId}`;
+    } else if (
+      au.voter_chat &&
+      typeof au.voter_chat.id === 'number' &&
+      Number.isFinite(au.voter_chat.id)
+    ) {
+      userId = au.voter_chat.id;
+      username =
+        typeof au.voter_chat.username === 'string'
+          ? au.voter_chat.username.replace(/^@+/, '')
+          : undefined;
+      name =
+        (typeof au.voter_chat.title === 'string' && au.voter_chat.title.trim()) ||
+        username ||
+        `Channel ${userId}`;
+    } else {
+      return;
+    }
+
+    const optionIds = Array.isArray(au.option_ids) ? au.option_ids : [];
+    if (optionIds.length === 0) {
+      delete voterAnswers[userId];
+    } else {
+      voterAnswers[userId] = {
+        userId,
+        name,
+        ...(username ? { username } : {}),
+        optionIds,
+        votedAt: update.update_id,
+      };
+    }
+  });
+
+  return voterAnswers;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init?: RequestInit,
+  parentSignal?: AbortSignal,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => {
+    controller.abort();
+  }, TELEGRAM_REQUEST_TIMEOUT_MS);
+
+  const onParentAbort = () => {
+    controller.abort();
+  };
+
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      clearTimeout(timeoutId);
+      controller.abort();
+    } else {
+      parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timeoutId);
+    parentSignal?.removeEventListener('abort', onParentAbort);
+  }
+}
 
 export function useTelegram(user: any, isAuthReady: boolean) {
+  const isAuthorized = isAuthReady && isAllowlistedUser(toAuthUser(user));
+
   const [tgBotToken, setTgBotToken] = useState('');
   const [tgChatId, setTgChatId] = useState('');
   const [defaultHourlyPrice, setDefaultHourlyPrice] = useState(110);
   const [lastUpdateId, setLastUpdateId] = useState(0);
+  const [isSettingsLoaded, setIsSettingsLoaded] = useState(false);
   const [v2Settings, setV2Settings] = useState<V2AppSettings>(() => resolveV2Settings(null));
   const [activePolls, setActivePolls] = useState<ActivePoll[]>([]);
   const [deletedPolls, setDeletedPolls] = useState<ActivePoll[]>([]);
@@ -42,13 +143,68 @@ export function useTelegram(user: any, isAuthReady: boolean) {
 
   const [rawUpdatesByPoll, setRawUpdatesByPoll] = useState<Record<string, any[]>>({});
 
+  const isMountedRef = useRef(true);
+  const isAuthorizedRef = useRef(isAuthorized);
+  isAuthorizedRef.current = isAuthorized;
+  const tgBotTokenRef = useRef(tgBotToken);
+  tgBotTokenRef.current = tgBotToken;
+  const tgChatIdRef = useRef(tgChatId);
+  tgChatIdRef.current = tgChatId;
+  const v2SettingsRef = useRef(v2Settings);
+  v2SettingsRef.current = v2Settings;
+  const lastUpdateIdRef = useRef(lastUpdateId);
+  lastUpdateIdRef.current = lastUpdateId;
+  const activePollsRef = useRef<ActivePoll[]>(activePolls);
+  activePollsRef.current = activePolls;
+  const refreshInFlightPromiseRef = useRef<Promise<void> | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
-    if (!isAuthReady || !user) return;
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthorized) {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      refreshInFlightPromiseRef.current = null;
+
+      setTgBotToken('');
+      tgBotTokenRef.current = '';
+      setTgChatId('');
+      tgChatIdRef.current = '';
+      setDefaultHourlyPrice(110);
+      setLastUpdateId(0);
+      lastUpdateIdRef.current = 0;
+      setIsSettingsLoaded(false);
+      setV2Settings(resolveV2Settings(null));
+      setActivePolls([]);
+      activePollsRef.current = [];
+      setDeletedPolls([]);
+      setLastRemovedPoll(null);
+      setRawUpdatesByPoll({});
+      setIsRefreshingPolls(false);
+      setIsSendingPoll(false);
+      setSendPollError(null);
+      setIsSendingLineup(false);
+      setIsSavingLineup(false);
+      setIsSavingSummary(false);
+      setIsRestoringPoll(false);
+      setLineupPreviews(null);
+      originalTgBotTokenRef.current = '';
+      return;
+    }
     
     const unsubscribePolls = onSnapshot(collection(db, 'polls'), (snapshot) => {
       const polls = snapshot.docs.map(doc => doc.data() as ActivePoll);
       polls.sort((a, b) => b.createdAt - a.createdAt);
       setActivePolls(polls);
+      activePollsRef.current = polls;
     });
 
     const unsubscribeDeletedPolls = onSnapshot(collection(db, 'deletedPolls'), (snapshot) => {
@@ -82,20 +238,40 @@ export function useTelegram(user: any, isAuthReady: boolean) {
     const unsubscribeSettings = onSnapshot(doc(db, 'settings', 'telegram'), (docSnap) => {
       if (docSnap.exists()) {
         const data = docSnap.data();
-        if (data.tgBotToken) {
-          setTgBotToken(data.tgBotToken);
-          originalTgBotTokenRef.current = data.tgBotToken;
+        const nextToken = typeof data.tgBotToken === 'string' ? data.tgBotToken : '';
+        setTgBotToken(nextToken);
+        tgBotTokenRef.current = nextToken;
+        originalTgBotTokenRef.current = nextToken;
+
+        const nextChatId = typeof data.tgChatId === 'string' ? data.tgChatId : '';
+        setTgChatId(nextChatId);
+        tgChatIdRef.current = nextChatId;
+
+        if (typeof data.defaultHourlyPrice === 'number') {
+          setDefaultHourlyPrice(data.defaultHourlyPrice);
         }
-        if (data.tgChatId) setTgChatId(data.tgChatId);
-        if (data.defaultHourlyPrice !== undefined) setDefaultHourlyPrice(data.defaultHourlyPrice);
-        if (data.lastUpdateId !== undefined) setLastUpdateId(data.lastUpdateId);
+        const nextLastUpdateId = typeof data.lastUpdateId === 'number' ? data.lastUpdateId : 0;
+        setLastUpdateId(nextLastUpdateId);
+        lastUpdateIdRef.current = nextLastUpdateId;
+      } else {
+        setTgBotToken('');
+        tgBotTokenRef.current = '';
+        originalTgBotTokenRef.current = '';
+        setTgChatId('');
+        tgChatIdRef.current = '';
+        setDefaultHourlyPrice(110);
+        setLastUpdateId(0);
+        lastUpdateIdRef.current = 0;
       }
+      setIsSettingsLoaded(true);
     });
 
     const unsubscribeV2Settings = onSnapshot(doc(db, 'v2Settings', 'app'), (docSnap) => {
-      setV2Settings(
-        resolveV2Settings(docSnap.exists() ? (docSnap.data() as Partial<V2AppSettings>) : null),
+      const resolved = resolveV2Settings(
+        docSnap.exists() ? (docSnap.data() as Partial<V2AppSettings>) : null,
       );
+      setV2Settings(resolved);
+      v2SettingsRef.current = resolved;
     });
 
     return () => {
@@ -104,10 +280,10 @@ export function useTelegram(user: any, isAuthReady: boolean) {
       unsubscribeSettings();
       unsubscribeV2Settings();
     };
-  }, [isAuthReady, user]);
+  }, [isAuthorized]);
 
   useEffect(() => {
-    if (!isAuthReady || !user) return;
+    if (!isAuthorized) return;
 
     const activePollIds = activePolls.filter(p => !p.isStopped).map(p => p.id);
     const unsubscribes: (() => void)[] = [];
@@ -127,11 +303,13 @@ export function useTelegram(user: any, isAuthReady: boolean) {
     return () => {
       unsubscribes.forEach(unsub => unsub());
     };
-  }, [activePolls.filter(p => !p.isStopped).map(p => p.id).join(','), isAuthReady, user]);
+  }, [activePolls.filter(p => !p.isStopped).map(p => p.id).join(','), isAuthorized]);
 
+  const effectiveTgChatId = tgChatId.trim() || v2Settings.activeChatId.trim();
 
   const handleSendPoll = async (pollQuestion: string, pollOptions: Partial<PollOption>[], isBulkPoll: boolean) => {
-    if (!tgBotToken || !tgChatId) return false;
+    const targetChatId = tgChatIdRef.current.trim() || v2SettingsRef.current.activeChatId.trim();
+    if (!isAuthorizedRef.current || !tgBotToken || !targetChatId) return false;
     
     setIsSendingPoll(true);
     setSendPollError(null);
@@ -149,7 +327,7 @@ export function useTelegram(user: any, isAuthReady: boolean) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          chat_id: tgChatId,
+          chat_id: targetChatId,
           question: pollQuestion,
           options: optionsToSend,
           is_anonymous: false,
@@ -161,14 +339,14 @@ export function useTelegram(user: any, isAuthReady: boolean) {
       if (!response.ok) {
         const errorData = await response.json();
         if (optionsToSend.length === 1 && errorData.description?.toLowerCase().includes('at least 2 options')) {
-          const fallbackOptions = [...optionsToSend, "Can't make it ❌"];
+          const fallbackOptions = [...optionsToSend, FALLBACK_OPTION_TEXT];
           response = await fetch(`https://api.telegram.org/bot${tgBotToken}/sendPoll`, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-              chat_id: tgChatId,
+              chat_id: targetChatId,
               question: pollQuestion,
               options: fallbackOptions,
               is_anonymous: false,
@@ -188,6 +366,7 @@ export function useTelegram(user: any, isAuthReady: boolean) {
       const newPoll: ActivePoll = {
         id: data.result.poll.id,
         messageId: data.result.message_id,
+        chatId: targetChatId,
         question: data.result.poll.question,
         options: data.result.poll.options.map((o: any, idx: number) => ({ 
           text: o.text, 
@@ -209,96 +388,139 @@ export function useTelegram(user: any, isAuthReady: boolean) {
     }
   };
 
-  const activePollsRef = useRef<ActivePoll[]>([]);
-  useEffect(() => {
-    activePollsRef.current = activePolls;
-  }, [activePolls]);
+  const refreshPolls = useCallback(async (options?: { waitForInFlight?: boolean }) => {
+    const token = tgBotTokenRef.current.trim();
+    if (!isAuthorizedRef.current || !token || activePollsRef.current.length === 0) return;
 
-  const refreshPolls = useCallback(async () => {
-    if (!tgBotToken || activePollsRef.current.length === 0) return;
-    
-    setIsRefreshingPolls(true);
-    try {
-      let offset = lastUpdateId ? lastUpdateId + 1 : 0;
-      let allUpdates: any[] = [];
-      let hasMore = true;
+    const waitForInFlight = Boolean(
+      options &&
+        typeof options === 'object' &&
+        'waitForInFlight' in options &&
+        options.waitForInFlight === true,
+    );
 
-      while (hasMore) {
-        const response = await fetch(`https://api.telegram.org/bot${tgBotToken}/getUpdates?offset=${offset}&limit=100&allowed_updates=["poll","poll_answer"]`);
-        if (!response.ok) throw new Error('Failed to fetch updates');
-        
-        const data = await response.json();
-        console.log('Raw Telegram updates:', data);
-        const updates = data.result || [];
-        
-        if (updates.length > 0) {
-          allUpdates.push(...updates);
-          offset = Math.max(...updates.map((u: any) => u.update_id)) + 1;
-        } else {
-          hasMore = false;
-        }
-        
-        if (updates.length < 100) {
-          hasMore = false;
-        }
+    if (refreshInFlightPromiseRef.current) {
+      if (!waitForInFlight) {
+        return;
       }
-      
-      if (allUpdates.length > 0) {
-        await saveRawUpdatesToFirebase(allUpdates);
-        const maxUpdateId = Math.max(...allUpdates.map((u: any) => u.update_id));
-        setLastUpdateId(maxUpdateId);
-        await saveLastUpdateId(maxUpdateId);
+      while (refreshInFlightPromiseRef.current) {
+        await refreshInFlightPromiseRef.current.catch(() => undefined);
       }
+      if (
+        !isAuthorizedRef.current ||
+        !tgBotTokenRef.current.trim() ||
+        activePollsRef.current.length === 0
+      ) {
+        return;
+      }
+    }
 
-      const pollUpdates = allUpdates
-        .filter((u: any) => u.poll)
-        .map((u: any) => u.poll);
-        
-      // Calculate next polls based on current activePolls and new polls from updates
-      const nextPolls = [...activePollsRef.current];
-      
-      // Process poll updates to update existing polls or add new ones
-      for (const pollUpdate of pollUpdates) {
-        const existingPollIndex = nextPolls.findIndex(p => p.id === pollUpdate.id);
-        if (existingPollIndex !== -1) {
-          // Update existing poll
+    const syncAbortController = new AbortController();
+    abortControllerRef.current = syncAbortController;
+
+    const run = (async () => {
+      if (isMountedRef.current) {
+        setIsRefreshingPolls(true);
+      }
+      try {
+        const activeToken = tgBotTokenRef.current.trim();
+        let currentLastUpdateId = lastUpdateIdRef.current;
+        const allUpdates: any[] = [];
+        let hasMore = true;
+
+        for (let page = 0; page < MAX_PAGES_PER_SYNC && hasMore; page += 1) {
+          if (!isAuthorizedRef.current || !isMountedRef.current || syncAbortController.signal.aborted) {
+            return;
+          }
+
+          const offset = currentLastUpdateId > 0 ? currentLastUpdateId + 1 : 0;
+          const response = await fetchWithTimeout(
+            `https://api.telegram.org/bot${activeToken}/getUpdates?offset=${offset}&limit=100&allowed_updates=["poll","poll_answer"]`,
+            undefined,
+            syncAbortController.signal,
+          );
+
+          if (!isAuthorizedRef.current || !isMountedRef.current || syncAbortController.signal.aborted) {
+            return;
+          }
+
+          if (!response.ok) throw new Error('Failed to fetch updates');
+
+          const data = await response.json();
+          const updates = data.result || [];
+
+          if (!isAuthorizedRef.current || !isMountedRef.current || syncAbortController.signal.aborted) {
+            return;
+          }
+
+          if (updates.length > 0) {
+            // Persist rawUpdates BEFORE advancing lastUpdateId so failed writes never discard votes.
+            await saveRawUpdatesToFirebase(updates);
+
+            if (!isAuthorizedRef.current || !isMountedRef.current || syncAbortController.signal.aborted) {
+              return;
+            }
+
+            const updateIds = updates
+              .map((u: any) => u?.update_id)
+              .filter((id: unknown): id is number => typeof id === 'number' && Number.isFinite(id));
+            if (updateIds.length > 0) {
+              const pageMaxUpdateId = Math.max(...updateIds);
+              const persistedId = await saveLastUpdateId(pageMaxUpdateId);
+              currentLastUpdateId =
+                typeof persistedId === 'number'
+                  ? persistedId
+                  : Math.max(currentLastUpdateId, pageMaxUpdateId);
+              lastUpdateIdRef.current = currentLastUpdateId;
+              if (isMountedRef.current) {
+                setLastUpdateId(currentLastUpdateId);
+              }
+            }
+
+            allUpdates.push(...updates);
+          } else {
+            hasMore = false;
+          }
+
+          if (updates.length < 100) {
+            hasMore = false;
+          }
+        }
+
+        if (!isAuthorizedRef.current || !isMountedRef.current || syncAbortController.signal.aborted) {
+          return;
+        }
+
+        const pollUpdates = allUpdates
+          .filter((u: any) => u.poll)
+          .map((u: any) => u.poll);
+
+        // Calculate next polls based on current activePolls; never resurrect unknown/deleted polls.
+        const nextPolls = [...activePollsRef.current];
+
+        for (const pollUpdate of pollUpdates) {
+          const existingPollIndex = nextPolls.findIndex(p => p.id === pollUpdate.id);
+          if (existingPollIndex === -1) {
+            continue;
+          }
+
           const p = nextPolls[existingPollIndex];
           const isNewlyClosed = pollUpdate.is_closed && !p.isStopped;
-          
+
           let finalVoterAnswers: { [userId: number]: VoterInfo } = p.voterAnswers || {};
-          let finalOptions = pollUpdate.options.map((o: any) => {
+          const finalOptions = pollUpdate.options.map((o: any) => {
             const existingOption = p.options.find((eo: any) => eo.text === o.text);
-            return { 
-              text: o.text, 
-              price2h: existingOption?.price2h
+            return {
+              text: o.text,
+              price2h: existingOption?.price2h,
             };
           });
-          
+
           if (isNewlyClosed) {
-            finalVoterAnswers = {};
-            // Fetch all rawUpdates for this poll to compute final voterAnswers
             const q = query(collection(db, 'rawUpdates'), where('pollId', '==', p.id));
             const snapshot = await getDocs(q);
             const updates = snapshot.docs.map(doc => doc.data());
-            
-            const sortedUpdates = [...updates].sort((a, b) => (a.update_id || 0) - (b.update_id || 0));
-
-            sortedUpdates.forEach(update => {
-              if (update.poll_answer) {
-                const au = update.poll_answer;
-                if (au.option_ids.length === 0) {
-                  delete finalVoterAnswers[au.user.id];
-                } else {
-                  finalVoterAnswers[au.user.id] = {
-                    userId: au.user.id,
-                    name: [au.user.first_name, au.user.last_name].filter(Boolean).join(' '),
-                    username: au.user.username || null,
-                    optionIds: au.option_ids,
-                    votedAt: update.update_id
-                  };
-                }
-              }
-            });
+            finalVoterAnswers = replayLegacyVoterAnswers(updates);
           } else if (!p.isStopped) {
             finalVoterAnswers = {};
           }
@@ -307,54 +529,60 @@ export function useTelegram(user: any, isAuthReady: boolean) {
             ...p,
             options: finalOptions,
             isStopped: pollUpdate.is_closed || p.isStopped || false,
-            voterAnswers: finalVoterAnswers
+            voterAnswers: finalVoterAnswers,
           };
-          
-          // Remove computed counts to avoid unnecessary Firebase writes
-          delete nextPolls[existingPollIndex].totalVoterCount;
-        } else {
-          // Add new poll
-          nextPolls.push({
-            id: pollUpdate.id,
-            messageId: 0, // We don't have the messageId here
-            question: pollUpdate.question,
-            options: pollUpdate.options.map((o: any) => ({ text: o.text })),
-            createdAt: Date.now(),
-            isStopped: pollUpdate.is_closed || false,
-            voterAnswers: {}
-          });
-        }
-      }
 
-      // Save modified polls to Firebase
-      // onSnapshot will handle updating local state
-      for (const p of nextPolls) {
-        const prev = activePollsRef.current.find(old => old.id === p.id);
-        if (JSON.stringify(prev) !== JSON.stringify(p)) {
-          await savePollToFirebase(p);
+          delete nextPolls[existingPollIndex].totalVoterCount;
+        }
+
+        if (!isAuthorizedRef.current || !isMountedRef.current || syncAbortController.signal.aborted) {
+          return;
+        }
+
+        for (const p of nextPolls) {
+          const prev = activePollsRef.current.find(old => old.id === p.id);
+          if (JSON.stringify(prev) !== JSON.stringify(p)) {
+            await savePollToFirebase(p);
+          }
+        }
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          console.error('Failed to refresh polls', err);
+          if (err instanceof Error) {
+            console.error('Error message:', err.message);
+          }
+        }
+      } finally {
+        if (abortControllerRef.current === syncAbortController) {
+          abortControllerRef.current = null;
         }
       }
-    } catch (err: any) {
-      console.error('Failed to refresh polls', err);
-      if (err instanceof Error) {
-        console.error('Error message:', err.message);
-      }
+    })();
+
+    refreshInFlightPromiseRef.current = run;
+    try {
+      await run;
     } finally {
-      setIsRefreshingPolls(false);
+      if (refreshInFlightPromiseRef.current === run) {
+        refreshInFlightPromiseRef.current = null;
+      }
+      if (isMountedRef.current && !refreshInFlightPromiseRef.current) {
+        setIsRefreshingPolls(false);
+      }
     }
-  }, [tgBotToken, lastUpdateId]);
+  }, []);
 
   // Auto-refresh logic
   useEffect(() => {
-    if (!tgBotToken || activePolls.length === 0) return;
+    if (!isAuthorized || !tgBotToken || activePolls.length === 0) return;
 
     const interval = setInterval(() => {
-      refreshPolls();
+      void refreshPolls();
     }, 30000); // 30 seconds
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        refreshPolls();
+        void refreshPolls();
       }
     };
 
@@ -364,7 +592,7 @@ export function useTelegram(user: any, isAuthReady: boolean) {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [refreshPolls, tgBotToken, activePolls.length]);
+  }, [refreshPolls, isAuthorized, tgBotToken, activePolls.length]);
 
   const togglePaidStatus = async (pollId: string, summaryIndex: number, userIndex: number) => {
     if (!tgBotToken) return;
@@ -614,6 +842,7 @@ export function useTelegram(user: any, isAuthReady: boolean) {
         if (prev.some(p => p.id === poll.id)) return prev;
         const next = [poll, ...prev];
         next.sort((a, b) => b.createdAt - a.createdAt);
+        activePollsRef.current = next;
         return next;
       });
 
@@ -622,7 +851,7 @@ export function useTelegram(user: any, isAuthReady: boolean) {
         setLastRemovedPoll(null);
       }
 
-      await refreshPolls();
+      await refreshPolls({ waitForInFlight: true });
       return true;
     } catch (err: any) {
       console.error('Failed to restore poll:', err);
@@ -648,7 +877,8 @@ export function useTelegram(user: any, isAuthReady: boolean) {
   };
 
   const restorePollFromTelegram = async (messageIdOrLink: string) => {
-    if (!tgBotToken || !tgChatId) {
+    const targetChatId = tgChatIdRef.current.trim() || v2SettingsRef.current.activeChatId.trim();
+    if (!tgBotToken || !targetChatId) {
       alert('Telegram bot token or chat ID is missing. Please check your settings.');
       return false;
     }
@@ -675,8 +905,8 @@ export function useTelegram(user: any, isAuthReady: boolean) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          chat_id: tgChatId,
-          from_chat_id: tgChatId,
+          chat_id: targetChatId,
+          from_chat_id: targetChatId,
           message_id: targetMessageId,
           disable_notification: true
         })
@@ -696,7 +926,7 @@ export function useTelegram(user: any, isAuthReady: boolean) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            chat_id: tgChatId,
+            chat_id: targetChatId,
             message_id: forwardedMsg.message_id
           })
         }).catch(() => {});
@@ -711,6 +941,7 @@ export function useTelegram(user: any, isAuthReady: boolean) {
       const restoredPoll: ActivePoll = {
         id: tgPoll.id,
         messageId: targetMessageId,
+        chatId: targetChatId,
         question: tgPoll.question,
         options: tgPoll.options.map((opt: any) => ({
           text: opt.text,
@@ -730,13 +961,14 @@ export function useTelegram(user: any, isAuthReady: boolean) {
         const filtered = prev.filter(p => p.id !== restoredPoll.id);
         const next = [restoredPoll, ...filtered];
         next.sort((a, b) => b.createdAt - a.createdAt);
+        activePollsRef.current = next;
         return next;
       });
 
       // Remove from deletedPolls if it was there
       setDeletedPolls(prev => prev.filter(p => p.id !== restoredPoll.id));
 
-      await refreshPolls();
+      await refreshPolls({ waitForInFlight: true });
       return true;
     } catch (err: any) {
       console.error('Failed to restore from Telegram:', err);
@@ -893,7 +1125,9 @@ export function useTelegram(user: any, isAuthReady: boolean) {
   };
 
   const handleSendFinalLineups = async (poll: ActivePoll, previews: { optionIndex: number; text: string; users?: any[] }[]) => {
-    if (!tgBotToken || !tgChatId) return;
+    const targetChatId =
+      poll.chatId?.trim() || tgChatIdRef.current.trim() || v2SettingsRef.current.activeChatId.trim();
+    if (!tgBotToken || !targetChatId) return;
     
     setIsSendingLineup(true);
     try {
@@ -905,7 +1139,7 @@ export function useTelegram(user: any, isAuthReady: boolean) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            chat_id: tgChatId,
+            chat_id: targetChatId,
             text: preview.text,
             parse_mode: 'HTML'
           })
@@ -973,6 +1207,9 @@ export function useTelegram(user: any, isAuthReady: boolean) {
 
     for (let i = 0; i < poll.options.length; i++) {
       const option = poll.options[i];
+      if (option.text.trim() === FALLBACK_OPTION_TEXT) {
+        continue;
+      }
       let optionVoters = allVoters.filter(v => v.optionIds.includes(i));
 
       // Respect manual reordering if it exists
@@ -1113,8 +1350,11 @@ export function useTelegram(user: any, isAuthReady: boolean) {
   };
 
   const stopPoll = async (pollId: string) => {
-    const poll = activePolls.find(p => p.id === pollId);
+    const poll = activePollsRef.current.find(p => p.id === pollId) ?? activePolls.find(p => p.id === pollId);
     if (!poll) return;
+
+    const targetChatId =
+      poll.chatId?.trim() || tgChatIdRef.current.trim() || v2SettingsRef.current.activeChatId.trim();
 
     try {
       const response = await fetch(`https://api.telegram.org/bot${tgBotToken}/stopPoll`, {
@@ -1123,7 +1363,7 @@ export function useTelegram(user: any, isAuthReady: boolean) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          chat_id: tgChatId,
+          chat_id: targetChatId,
           message_id: poll.messageId
         })
       });
@@ -1138,33 +1378,15 @@ export function useTelegram(user: any, isAuthReady: boolean) {
       return;
     }
 
-    // Refresh poll updates the last time to get the final state
-    await refreshPolls();
+    // Wait for any in-flight sync and perform final refresh before snapshotting rawUpdates
+    await refreshPolls({ waitForInFlight: true });
 
     // Build the poll from rawUpdates and store it in the polls collection
     const q = query(collection(db, 'rawUpdates'), where('pollId', '==', pollId));
     const snapshot = await getDocs(q);
     const updates = snapshot.docs.map(doc => doc.data());
 
-    const sortedUpdates = [...updates].sort((a, b) => (a.update_id || 0) - (b.update_id || 0));
-
-    const finalVoterAnswers: { [userId: number]: VoterInfo } = {};
-    sortedUpdates.forEach(update => {
-      if (update.poll_answer) {
-        const au = update.poll_answer;
-        if (au.option_ids.length === 0) {
-          delete finalVoterAnswers[au.user.id];
-        } else {
-          finalVoterAnswers[au.user.id] = {
-            userId: au.user.id,
-            name: [au.user.first_name, au.user.last_name].filter(Boolean).join(' '),
-            username: au.user.username || null,
-            optionIds: au.option_ids,
-            votedAt: update.update_id
-          };
-        }
-      }
-    });
+    const finalVoterAnswers = replayLegacyVoterAnswers(updates);
 
     const updatedPoll = { 
       ...poll, 
@@ -1196,27 +1418,7 @@ export function useTelegram(user: any, isAuthReady: boolean) {
 
     if (!poll.isStopped) {
       const updates = rawUpdatesByPoll[poll.id] || [];
-      voterAnswers = {};
-
-      // Sort updates by update_id to process them in order
-      const sortedUpdates = [...updates].sort((a, b) => (a.update_id || 0) - (b.update_id || 0));
-
-      sortedUpdates.forEach(update => {
-        if (update.poll_answer) {
-          const au = update.poll_answer;
-          if (au.option_ids.length === 0) {
-            delete voterAnswers[au.user.id];
-          } else {
-            voterAnswers[au.user.id] = {
-              userId: au.user.id,
-              name: [au.user.first_name, au.user.last_name].filter(Boolean).join(' '),
-              username: au.user.username || null,
-              optionIds: au.option_ids,
-              votedAt: update.update_id
-            };
-          }
-        }
-      });
+      voterAnswers = replayLegacyVoterAnswers(updates);
     }
 
     const optionCounts: { [optionIndex: number]: number } = {};
@@ -1247,6 +1449,8 @@ export function useTelegram(user: any, isAuthReady: boolean) {
     setTgBotToken,
     tgChatId,
     setTgChatId,
+    effectiveTgChatId,
+    isSettingsLoaded,
     defaultHourlyPrice,
     setDefaultHourlyPrice,
     savedChats: v2Settings.savedChats,

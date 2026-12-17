@@ -4,6 +4,7 @@ import {
   orderRosterEntriesForOption,
   roundUpToHalfDollar,
 } from './fcfsReplay';
+import { stripLeadingAt } from './formatters';
 import { isRealTelegramUserId } from './telegramFormatter';
 
 export { calculateSessionShare, roundUpToHalfDollar };
@@ -361,17 +362,14 @@ export function addPlayerToSessionRoster(
     ? candidateTelegramUserId
     : undefined;
 
+  const cleanedUsername = stripLeadingAt(player.username);
   const nextEntry: RosterPlayerEntry = {
     playerId: player.id,
     ...(resolvedTelegramUserId !== undefined
       ? { telegramUserId: resolvedTelegramUserId }
       : { isManual: true }),
     name: player.name,
-    ...(player.username !== undefined
-      ? { username: player.username }
-      : existingEntry?.username !== undefined
-        ? { username: existingEntry.username }
-        : {}),
+    ...(cleanedUsername ? { username: cleanedUsername } : {}),
     optionIds: nextOptionIds,
     optionVotedAt: nextOptionVotedAt,
   };
@@ -420,7 +418,13 @@ export function getOtherSessionVotersForOption(
   return Object.values(rosterPlayers)
     .filter(
       (entry) =>
-        entry.optionIds.length > 0 && !entry.optionIds.includes(optionIndex),
+        !entry.optionIds.includes(optionIndex) &&
+        entry.optionIds.some(
+          (idx) =>
+            idx !== optionIndex &&
+            Boolean(poll.options[idx]) &&
+            !poll.options[idx].isFallback,
+        ),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
 }

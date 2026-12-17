@@ -1,6 +1,6 @@
 import type { RuntimeAdapters, TelegramError } from '../adapters/types';
 import { mirrorStoppedPollToLegacy } from '../legacyBridge';
-import type { TelegramUpdate, V2Poll } from '../types';
+import type { Player, TelegramUpdate, V2Poll } from '../types';
 import { buildStoppedPollSnapshot } from './fcfsReplay';
 
 const GET_UPDATES_PAGE_LIMIT = 100;
@@ -21,6 +21,8 @@ export interface SyncUpdatesOptions {
   waitForInFlight?: boolean;
   /** Poll IDs to exclude from automatic external-close snapshotting during this sync pass. */
   skipAutoClosePollIds?: ReadonlySet<string>;
+  /** Central Player Directory entries used to preserve custom names and edited handles on auto-close. */
+  directoryPlayers?: readonly Player[];
 }
 
 export interface VoteSyncController {
@@ -40,12 +42,16 @@ export interface VoteSyncControllerOptions {
   now?: () => number;
   /** Invoked with newly fetched `poll_answer` updates belonging to known `v2Polls` after persistence. */
   onPollAnswerUpdates?: (updates: TelegramUpdate[]) => void;
+  /** Optional accessor returning current Central Player Directory entries. */
+  getDirectoryPlayers?: () => readonly Player[];
 }
 
 export interface StopAndSnapshotPollOptions {
   syncController?: VoteSyncController;
   knownPolls?: readonly V2Poll[];
   now?: () => number;
+  directoryPlayers?: readonly Player[];
+  getDirectoryPlayers?: () => readonly Player[];
 }
 
 function isPollClosedOrDeletedError(error: TelegramError): boolean {
@@ -73,16 +79,19 @@ export async function snapshotPollAsStopped(
   options?: {
     now?: () => number;
     onLegacyMirrorError?: (error: string) => void;
+    directoryPlayers?: readonly Player[];
+    getDirectoryPlayers?: () => readonly Player[];
   },
 ): Promise<V2Poll | null> {
   const now = options?.now ?? (() => Date.now());
   const rawUpdates = await adapters.store.getRawUpdatesForPoll(poll.id);
+  const directoryPlayers = options?.getDirectoryPlayers?.() ?? options?.directoryPlayers;
 
   const stoppedPoll = await adapters.store.updateV2PollTransaction(poll.id, (current) => {
     if (!current || current.stage !== 'live') {
       return null;
     }
-    return buildStoppedPollSnapshot(current, rawUpdates, now());
+    return buildStoppedPollSnapshot(current, rawUpdates, now(), { directoryPlayers });
   });
 
   if (!stoppedPoll) {
@@ -105,6 +114,7 @@ async function runPaginatedSync(
   now: () => number,
   skipAutoClosePollIds?: ReadonlySet<string>,
   onPollAnswerUpdates?: (updates: TelegramUpdate[]) => void,
+  getDirectoryPlayers?: () => readonly Player[] | undefined,
 ): Promise<VoteSyncResult> {
   let fetchedCount = 0;
   const externallyClosedPollIds: string[] = [];
@@ -188,7 +198,10 @@ async function runPaginatedSync(
     for (const pollId of externallyClosedCandidateIds) {
       const targetPoll = knownLivePollsById.get(pollId);
       if (!targetPoll) continue;
-      const stopped = await snapshotPollAsStopped(adapters, targetPoll, { now });
+      const stopped = await snapshotPollAsStopped(adapters, targetPoll, {
+        now,
+        directoryPlayers: getDirectoryPlayers?.(),
+      });
       if (stopped) {
         externallyClosedPollIds.push(pollId);
       }
@@ -250,6 +263,7 @@ export function createVoteSyncController(
       now,
       syncOptions?.skipAutoClosePollIds,
       onPollAnswerUpdates,
+      () => syncOptions?.directoryPlayers ?? options?.getDirectoryPlayers?.(),
     );
     inFlightPromise = promise;
 
@@ -311,9 +325,11 @@ export async function stopAndSnapshotPoll(
     const controller = options?.syncController ?? createVoteSyncController(adapters, options);
     const knownPolls = options?.knownPolls ?? [poll];
 
+    const directoryPlayers = options?.getDirectoryPlayers?.() ?? options?.directoryPlayers;
     const finalSync = await controller.syncUpdates(knownPolls, {
       waitForInFlight: true,
       skipAutoClosePollIds: new Set([poll.id]),
+      ...(directoryPlayers ? { directoryPlayers } : {}),
     });
 
     if (finalSync.status === 'error') {
@@ -326,6 +342,8 @@ export async function stopAndSnapshotPoll(
     let legacyMirrorError: string | undefined;
     const stoppedPoll = await snapshotPollAsStopped(adapters, poll, {
       now: options?.now,
+      directoryPlayers: options?.directoryPlayers,
+      getDirectoryPlayers: options?.getDirectoryPlayers,
       onLegacyMirrorError: (message) => {
         legacyMirrorError = message;
       },

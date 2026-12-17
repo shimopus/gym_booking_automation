@@ -61,6 +61,15 @@ export type PlanPlayerEditResult =
       mergePlan: PlayerDirectoryMutationPlan;
     };
 
+export type PlanPlayerAddResult =
+  | { status: 'existing'; player: Player }
+  | { status: 'ready'; plan: PlayerDirectoryMutationPlan }
+  | {
+      status: 'collision';
+      collisions: PlayerEditCollision[];
+      mergePlan: PlayerDirectoryMutationPlan;
+    };
+
 let manualIdCounter = 0;
 
 function generateManualSuffix(now: number): string {
@@ -204,15 +213,18 @@ export async function reconcileTelegramVotersToStore(
 }
 
 /**
- * Builds a manual `Player` record (`tg_<telegramUserId>` when a real Telegram User ID is
- * provided, otherwise `manual_<id>`) or returns an existing Player when the same
- * `telegramUserId` or normalized `@handle` already exists in the Central Player Directory.
+ * Plans adding a new Player to the Central Player Directory (`v2Players`):
+ * - Returns `'existing'` if `telegramUserId` matches or (when no `telegramUserId`) `@handle` matches.
+ * - Throws if `@handle` collides with a different Telegram-backed Player.
+ * - Returns `'collision'` (with `mergePlan`) when adding a new `telegramUserId` alongside an
+ *   existing manual `@handle` so the caller can prompt for merge confirmation.
+ * - Otherwise returns `'ready'` with the new Player mutation plan.
  */
-export function createManualPlayerRecord(
+export function planPlayerAdd(
   input: CreateManualPlayerInput,
   existingPlayers: readonly Player[],
   options?: { idSuffix?: string; now?: number },
-): CreateManualPlayerResult {
+): PlanPlayerAddResult {
   const cleanedName = input.name.trim();
   if (!cleanedName) {
     throw new Error('Player name is required.');
@@ -234,9 +246,8 @@ export function createManualPlayerRecord(
     );
     if (existingByTelegramId) {
       return {
+        status: 'existing',
         player: existingByTelegramId,
-        isNew: false,
-        deleteIds: [],
       };
     }
   }
@@ -253,9 +264,8 @@ export function createManualPlayerRecord(
       if (validatedTelegramUserId === undefined) {
         const telegramBacked = matchingPlayers.find((p) => isRealTelegramUserId(p.telegramUserId));
         return {
+          status: 'existing',
           player: telegramBacked ?? matchingPlayers[0],
-          isNew: false,
-          deleteIds: [],
         };
       }
 
@@ -286,9 +296,15 @@ export function createManualPlayerRecord(
       };
 
       return {
-        player: promotedPlayer,
-        isNew: true,
-        deleteIds: matchingPlayers.map((m) => m.id),
+        status: 'collision',
+        collisions: matchingPlayers.map((player) => ({
+          player,
+          reasons: ['username'],
+        })),
+        mergePlan: {
+          upsert: promotedPlayer,
+          deleteIds: matchingPlayers.map((m) => m.id),
+        },
       };
     }
   }
@@ -307,7 +323,45 @@ export function createManualPlayerRecord(
     updatedAt: now,
   };
 
-  return { player, isNew: true, deleteIds: [] };
+  return {
+    status: 'ready',
+    plan: {
+      upsert: player,
+      deleteIds: [],
+    },
+  };
+}
+
+/**
+ * Builds a manual `Player` record (`tg_<telegramUserId>` when a real Telegram User ID is
+ * provided, otherwise `manual_<id>`) or returns an existing Player when the same
+ * `telegramUserId` or normalized `@handle` already exists in the Central Player Directory.
+ */
+export function createManualPlayerRecord(
+  input: CreateManualPlayerInput,
+  existingPlayers: readonly Player[],
+  options?: { idSuffix?: string; now?: number },
+): CreateManualPlayerResult {
+  const result = planPlayerAdd(input, existingPlayers, options);
+  if (result.status === 'existing') {
+    return {
+      player: result.player,
+      isNew: false,
+      deleteIds: [],
+    };
+  }
+  if (result.status === 'collision') {
+    return {
+      player: result.mergePlan.upsert,
+      isNew: true,
+      deleteIds: result.mergePlan.deleteIds,
+    };
+  }
+  return {
+    player: result.plan.upsert,
+    isNew: true,
+    deleteIds: result.plan.deleteIds,
+  };
 }
 
 /**
@@ -373,6 +427,31 @@ export function planPlayerEdit(
   }
 
   if (collisions.length > 0) {
+    const distinctTelegramIds = new Set<number>();
+    if (isRealTelegramUserId(nextTelegramUserId)) {
+      distinctTelegramIds.add(nextTelegramUserId);
+    }
+    for (const collision of collisions) {
+      if (isRealTelegramUserId(collision.player.telegramUserId)) {
+        distinctTelegramIds.add(collision.player.telegramUserId);
+      }
+    }
+    if (distinctTelegramIds.size > 1) {
+      const conflictingCollision =
+        collisions.find(
+          (c) =>
+            isRealTelegramUserId(c.player.telegramUserId) &&
+            c.player.telegramUserId !== nextTelegramUserId,
+        ) ??
+        collisions.find((c) => isRealTelegramUserId(c.player.telegramUserId));
+      const handleLabel = cleanedUsername ? `@${cleanedUsername}` : 'This identity';
+      throw new Error(
+        conflictingCollision
+          ? `${handleLabel} belongs to another Telegram-backed Player (${conflictingCollision.player.name}, ID: ${conflictingCollision.player.telegramUserId}). Two distinct Telegram users cannot be merged.`
+          : 'Cannot merge two distinct Telegram-backed Players.',
+      );
+    }
+
     const collidingTelegramPlayer = collisions.find((c) =>
       isRealTelegramUserId(c.player.telegramUserId),
     )?.player;
