@@ -238,10 +238,38 @@ export function replayPollRawUpdates(
       continue;
     }
 
-    const playerId = telegramPlayerId(answer.user.id);
+    let playerId: string;
+    let telegramUserId: number | undefined;
+    let username: string | undefined;
+    let name: string;
+
+    if (answer.user && typeof answer.user.id === 'number' && Number.isFinite(answer.user.id)) {
+      playerId = telegramPlayerId(answer.user.id);
+      telegramUserId = answer.user.id;
+      username = stripLeadingAt(answer.user.username);
+      name = buildTelegramDisplayName(
+        answer.user.first_name,
+        answer.user.last_name,
+        username,
+        answer.user.id,
+      );
+    } else if (
+      answer.voter_chat &&
+      typeof answer.voter_chat.id === 'number' &&
+      Number.isFinite(answer.voter_chat.id)
+    ) {
+      playerId = `chat_${answer.voter_chat.id}`;
+      telegramUserId = undefined;
+      username = stripLeadingAt(answer.voter_chat.username);
+      name = answer.voter_chat.title?.trim() || username || `Channel ${answer.voter_chat.id}`;
+    } else {
+      continue;
+    }
+
+    const rawOptionIds = Array.isArray(answer.option_ids) ? answer.option_ids : [];
     const validOptionIds: number[] = [];
     const seen = new Set<number>();
-    for (const rawIdx of answer.option_ids) {
+    for (const rawIdx of rawOptionIds) {
       if (
         Number.isInteger(rawIdx) &&
         rawIdx >= 0 &&
@@ -266,19 +294,11 @@ export function replayPollRawUpdates(
         priorTimestamp !== undefined ? priorTimestamp : update.update_id;
     }
 
-    const username = stripLeadingAt(answer.user.username);
-    const name = buildTelegramDisplayName(
-      answer.user.first_name,
-      answer.user.last_name,
-      username,
-      answer.user.id,
-    );
-
     activeVoters.set(playerId, {
       playerId,
-      telegramUserId: answer.user.id,
+      ...(telegramUserId !== undefined ? { telegramUserId } : {}),
       name,
-      username,
+      ...(username ? { username } : {}),
       optionIds: validOptionIds,
       optionVotedAt: nextOptionVotedAt,
     });

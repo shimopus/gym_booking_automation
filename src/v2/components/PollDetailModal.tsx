@@ -27,6 +27,7 @@ export interface PollDetailModalProps {
   projection: PollVoteProjection;
   hasBotToken: boolean;
   isRefreshing: boolean;
+  syncError?: string | null;
   onRefresh: () => void;
   onStopPoll: (poll: V2Poll) => Promise<StopAndSnapshotPollResult>;
   onClose: () => void;
@@ -252,6 +253,7 @@ export function PollDetailModal({
   projection,
   hasBotToken,
   isRefreshing,
+  syncError,
   onRefresh,
   onStopPoll,
   onClose,
@@ -368,6 +370,19 @@ export function PollDetailModal({
               <div>
                 <p className="font-semibold">Unable to stop poll</p>
                 <p className="mt-0.5 text-red-600">{stopError}</p>
+              </div>
+            </div>
+          )}
+
+          {!poll.archived && poll.stage === 'live' && syncError && (
+            <div
+              role="alert"
+              className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700 flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+              <div>
+                <p className="font-semibold">Failed to sync Telegram votes</p>
+                <p className="mt-0.5 text-red-600">{syncError}</p>
               </div>
             </div>
           )}
