@@ -13,8 +13,10 @@ import {
   ShieldAlert,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import type { RuntimeAdapters } from './adapters/types';
+import { useEscapeKey } from './hooks/useEscapeKey';
 import { ActivePollsTab } from './components/ActivePollsTab';
 import { ConfirmModal } from './components/ConfirmModal';
 import {
@@ -97,13 +99,83 @@ interface PendingArchiveAction {
   poll: V2Poll;
 }
 
+function SettingsLoadingModal({
+  error,
+  onClose,
+}: {
+  error: string | null;
+  onClose: () => void;
+}) {
+  useEscapeKey(onClose, true);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Loading settings"
+      className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div className="bg-white rounded-2xl shadow-2xl border border-neutral-200 max-w-md w-full overflow-hidden">
+        <div className="px-6 py-4 border-b border-neutral-100 flex items-center justify-between gap-3">
+          <h3 className="text-base font-bold text-neutral-900">Settings</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close settings"
+            className="p-1.5 rounded-full text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-6 space-y-4">
+          {error ? (
+            <div
+              role="alert"
+              className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700 flex items-start gap-2.5"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+              <div>
+                <p className="font-semibold">Failed to load settings</p>
+                <p className="mt-0.5 text-red-600">{error}</p>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 text-sm font-medium text-neutral-600">
+              <Loader2 className="w-4 h-4 animate-spin text-indigo-600 shrink-0" />
+              <span>Loading settings...</span>
+            </div>
+          )}
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-semibold text-neutral-700 bg-white border border-neutral-200 rounded-xl hover:bg-neutral-50 transition-colors"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function V2Workspace({
   adapters,
   user,
+  authSubscriptionError,
   onSignOut,
 }: {
   adapters: RuntimeAdapters;
   user: AuthUser;
+  authSubscriptionError: string | null;
   onSignOut: () => Promise<void>;
 }) {
   const [activeTab, setActiveTab] = useState<MainTab>('polls');
@@ -112,6 +184,7 @@ function V2Workspace({
   const [showPlayers, setShowPlayers] = useState(false);
   const [showImportLegacy, setShowImportLegacy] = useState(false);
   const [polls, setPolls] = useState<V2Poll[]>([]);
+  const [pollsLoaded, setPollsLoaded] = useState(false);
   const [players, setPlayers] = useState<Player[]>([]);
   const [playersLoaded, setPlayersLoaded] = useState(false);
   const [reconcileTick, setReconcileTick] = useState(0);
@@ -132,6 +205,20 @@ function V2Workspace({
   const [createPollDraft, setCreatePollDraft] = useState<CreatePollDraftState>(() =>
     createInitialPollDraft(DEFAULT_V2_SETTINGS.defaultPollQuestion),
   );
+  const [subscriptionErrors, setSubscriptionErrors] = useState<Record<string, string>>({});
+
+  const setSubscriptionError = useCallback((key: string, message: string | null) => {
+    setSubscriptionErrors((prev) => {
+      if (message === null) {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      if (prev[key] === message) return prev;
+      return { ...prev, [key]: message };
+    });
+  }, []);
 
   const pollsRef = useRef<V2Poll[]>(polls);
   pollsRef.current = polls;
@@ -191,20 +278,66 @@ function V2Workspace({
     seenRawUpdateIdsRef.current.clear();
     initializedRawUpdatePollsRef.current.clear();
     pendingVoterUpdatesRef.current = [];
-    const unsubPolls = adapters.store.subscribeV2Polls(setPolls);
-    const unsubPlayers = adapters.store.subscribeV2Players((next) => {
-      setPlayers(next);
-      setPlayersLoaded(true);
-    });
-    const unsubLegacyPolls = adapters.store.subscribeLegacyPolls(setLegacyPolls);
-    const unsubSettings = adapters.store.subscribeV2Settings((next) => {
-      setAppSettings(next);
-      setSettingsLoaded(true);
-    });
-    const unsubTelegram = adapters.store.subscribeTelegramSettings((next) => {
-      setTelegramSettings(next);
-      setTelegramLoaded(true);
-    });
+    setPollsLoaded(false);
+    setPlayersLoaded(false);
+    setSettingsLoaded(false);
+    setTelegramLoaded(false);
+    setSubscriptionErrors({});
+
+    const formatSubError = (label: string, error: Error) =>
+      error.message ? `${label}: ${error.message}` : `${label} subscription failed.`;
+
+    const unsubPolls = adapters.store.subscribeV2Polls(
+      (nextPolls) => {
+        setPolls(nextPolls);
+        setPollsLoaded(true);
+        setSubscriptionError('v2Polls', null);
+      },
+      (error) => {
+        setPollsLoaded(true);
+        setSubscriptionError('v2Polls', formatSubError('Polls', error));
+      },
+    );
+    const unsubPlayers = adapters.store.subscribeV2Players(
+      (next) => {
+        setPlayers(next);
+        setPlayersLoaded(true);
+        setSubscriptionError('v2Players', null);
+      },
+      (error) => {
+        setPlayersLoaded(true);
+        setSubscriptionError('v2Players', formatSubError('Players', error));
+      },
+    );
+    const unsubLegacyPolls = adapters.store.subscribeLegacyPolls(
+      (next) => {
+        setLegacyPolls(next);
+        setSubscriptionError('legacyPolls', null);
+      },
+      (error) => {
+        setSubscriptionError('legacyPolls', formatSubError('Legacy polls', error));
+      },
+    );
+    const unsubSettings = adapters.store.subscribeV2Settings(
+      (next) => {
+        setAppSettings(next);
+        setSettingsLoaded(true);
+        setSubscriptionError('v2Settings', null);
+      },
+      (error) => {
+        setSubscriptionError('v2Settings', formatSubError('App settings', error));
+      },
+    );
+    const unsubTelegram = adapters.store.subscribeTelegramSettings(
+      (next) => {
+        setTelegramSettings(next);
+        setTelegramLoaded(true);
+        setSubscriptionError('telegramSettings', null);
+      },
+      (error) => {
+        setSubscriptionError('telegramSettings', formatSubError('Telegram settings', error));
+      },
+    );
 
     return () => {
       unsubPolls();
@@ -213,7 +346,7 @@ function V2Workspace({
       unsubSettings();
       unsubTelegram();
     };
-  }, [adapters]);
+  }, [adapters, setSubscriptionError]);
 
   const effectiveSettings = resolveV2Settings(appSettings);
   const effectiveSettingsRef = useRef<V2AppSettings>(effectiveSettings);
@@ -234,6 +367,20 @@ function V2Workspace({
     [adapters.store],
   );
   const areSettingsReady = settingsLoaded && telegramLoaded;
+  const settingsLoadError = useMemo(() => {
+    const messages = [
+      subscriptionErrors.v2Settings,
+      subscriptionErrors.telegramSettings,
+    ].filter((msg): msg is string => Boolean(msg));
+    return messages.length > 0 ? messages.join(' ') : null;
+  }, [subscriptionErrors.telegramSettings, subscriptionErrors.v2Settings]);
+  const workspaceSubscriptionErrors = useMemo(() => {
+    const messages = Object.values(subscriptionErrors);
+    if (authSubscriptionError) {
+      messages.unshift(`Authentication: ${authSubscriptionError}`);
+    }
+    return messages;
+  }, [authSubscriptionError, subscriptionErrors]);
   const hasBotToken = Boolean(telegramSettings?.tgBotToken?.trim());
   const activePolls = useMemo(() => polls.filter((poll) => !poll.archived), [polls]);
   const archivedPolls = useMemo(() => polls.filter((poll) => poll.archived), [polls]);
@@ -262,30 +409,45 @@ function V2Workspace({
 
     const ids = livePollIdsKey.split(',');
     const unsubscribes = ids.map((pollId) =>
-      adapters.store.subscribeRawUpdatesForPoll(pollId, (updates) => {
-        if (!initializedRawUpdatePollsRef.current.has(pollId)) {
-          initializedRawUpdatePollsRef.current.add(pollId);
-          for (const update of updates) {
-            if (update.poll_answer) {
-              seenRawUpdateIdsRef.current.add(update.update_id);
+      adapters.store.subscribeRawUpdatesForPoll(
+        pollId,
+        (updates) => {
+          setSubscriptionError(`rawUpdates:${pollId}`, null);
+          if (!initializedRawUpdatePollsRef.current.has(pollId)) {
+            initializedRawUpdatePollsRef.current.add(pollId);
+            for (const update of updates) {
+              if (update.poll_answer) {
+                seenRawUpdateIdsRef.current.add(update.update_id);
+              }
             }
+          } else {
+            enqueueNewVoterUpdates(updates);
           }
-        } else {
-          enqueueNewVoterUpdates(updates);
-        }
-        setRawUpdatesByPoll((prev) => ({
-          ...prev,
-          [pollId]: updates,
-        }));
-      }),
+          setRawUpdatesByPoll((prev) => ({
+            ...prev,
+            [pollId]: updates,
+          }));
+        },
+        (error) => {
+          setSubscriptionError(
+            `rawUpdates:${pollId}`,
+            error.message
+              ? `Vote stream (${pollId}): ${error.message}`
+              : `Vote stream (${pollId}) failed.`,
+          );
+        },
+      ),
     );
 
     return () => {
       for (const unsub of unsubscribes) {
         unsub();
       }
+      for (const pollId of ids) {
+        setSubscriptionError(`rawUpdates:${pollId}`, null);
+      }
     };
-  }, [adapters, enqueueNewVoterUpdates, livePollIdsKey]);
+  }, [adapters, enqueueNewVoterUpdates, livePollIdsKey, setSubscriptionError]);
 
   const projectionsByPollId = useMemo<Record<string, PollVoteProjection>>(() => {
     const map: Record<string, PollVoteProjection> = {};
@@ -674,6 +836,23 @@ function V2Workspace({
           </div>
         </header>
 
+        {workspaceSubscriptionErrors.length > 0 && (
+          <div
+            role="alert"
+            className="rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700 flex items-start gap-2.5 shadow-xs"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+            <div className="space-y-1">
+              <p className="font-semibold">Firestore connection error</p>
+              {workspaceSubscriptionErrors.map((err, index) => (
+                <p key={index} className="text-red-600">
+                  {err}
+                </p>
+              ))}
+            </div>
+          </div>
+        )}
+
         <main className="bg-white rounded-2xl shadow-sm border border-neutral-200 min-h-[500px] flex flex-col overflow-hidden">
           <div className="flex border-b border-neutral-200 bg-neutral-50/50">
             <button
@@ -735,6 +914,7 @@ function V2Workspace({
               <ActivePollsTab
                 polls={displayedPolls}
                 projectionsByPollId={projectionsByPollId}
+                isLoading={!pollsLoaded}
                 isRefreshing={isRefreshing}
                 hasBotToken={hasBotToken}
                 syncError={pollView === 'active' ? syncError : null}
@@ -1073,17 +1253,10 @@ function V2Workspace({
             onClose={() => setShowSettings(false)}
           />
         ) : (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Loading settings"
-            className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-          >
-            <div className="bg-white rounded-2xl shadow-2xl border border-neutral-200 px-6 py-5 flex items-center gap-3 text-sm font-medium text-neutral-600">
-              <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
-              Loading settings...
-            </div>
-          </div>
+          <SettingsLoadingModal
+            error={settingsLoadError}
+            onClose={() => setShowSettings(false)}
+          />
         ))}
     </div>
   );
@@ -1096,10 +1269,17 @@ export function V2App({ adapters }: V2AppProps) {
   const [isSigningIn, setIsSigningIn] = useState(false);
 
   useEffect(() => {
-    const unsubscribe = adapters.store.subscribeAuth((nextUser) => {
-      setUser(nextUser);
-      setIsAuthReady(true);
-    });
+    const unsubscribe = adapters.store.subscribeAuth(
+      (nextUser) => {
+        setUser(nextUser);
+        setAuthError(null);
+        setIsAuthReady(true);
+      },
+      (error) => {
+        setAuthError(error.message || 'Failed to verify authentication session.');
+        setIsAuthReady(true);
+      },
+    );
     return unsubscribe;
   }, [adapters]);
 
@@ -1220,7 +1400,14 @@ export function V2App({ adapters }: V2AppProps) {
     );
   }
 
-  return <V2Workspace adapters={adapters} user={user} onSignOut={handleSignOut} />;
+  return (
+    <V2Workspace
+      adapters={adapters}
+      user={user}
+      authSubscriptionError={authError}
+      onSignOut={handleSignOut}
+    />
+  );
 }
 
 export default V2App;

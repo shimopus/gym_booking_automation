@@ -91,22 +91,34 @@ export type Unsubscribe = () => void;
 
 export interface StoreAuthAdapter {
   // Auth
-  subscribeAuth(callback: (user: AuthUser | null) => void): Unsubscribe;
+  subscribeAuth(
+    callback: (user: AuthUser | null) => void,
+    onError?: (error: Error) => void,
+  ): Unsubscribe;
   signInWithGoogle(): Promise<AuthUser>;
   signOut(): Promise<void>;
 
   // v2Settings/app
-  subscribeV2Settings(callback: (settings: V2AppSettings | null) => void): Unsubscribe;
+  subscribeV2Settings(
+    callback: (settings: V2AppSettings | null) => void,
+    onError?: (error: Error) => void,
+  ): Unsubscribe;
   saveV2Settings(settings: V2AppSettings): Promise<void>;
 
   // Shared settings/telegram (shared with Legacy)
-  subscribeTelegramSettings(callback: (settings: SharedTelegramSettings) => void): Unsubscribe;
+  subscribeTelegramSettings(
+    callback: (settings: SharedTelegramSettings) => void,
+    onError?: (error: Error) => void,
+  ): Unsubscribe;
   getTelegramSettings(): Promise<SharedTelegramSettings>;
   saveTelegramSettings(patch: Partial<SharedTelegramSettings>): Promise<void>;
   advanceLastUpdateId(candidateLastUpdateId: number): Promise<number>;
 
   // v2Polls
-  subscribeV2Polls(callback: (polls: V2Poll[]) => void): Unsubscribe;
+  subscribeV2Polls(
+    callback: (polls: V2Poll[]) => void,
+    onError?: (error: Error) => void,
+  ): Unsubscribe;
   getV2Poll(pollId: string): Promise<V2Poll | null>;
   saveV2Poll(poll: V2Poll): Promise<void>;
   updateV2PollTransaction(
@@ -116,7 +128,10 @@ export interface StoreAuthAdapter {
   deleteV2Poll(pollId: string): Promise<void>;
 
   // v2Players (Central Player Directory)
-  subscribeV2Players(callback: (players: Player[]) => void): Unsubscribe;
+  subscribeV2Players(
+    callback: (players: Player[]) => void,
+    onError?: (error: Error) => void,
+  ): Unsubscribe;
   saveV2Player(player: Player): Promise<void>;
   deleteV2Player(playerId: string): Promise<void>;
 
@@ -124,13 +139,17 @@ export interface StoreAuthAdapter {
   subscribeRawUpdatesForPoll(
     pollId: string,
     callback: (updates: StoredRawUpdate[]) => void,
+    onError?: (error: Error) => void,
   ): Unsubscribe;
   getRawUpdatesForPoll(pollId: string): Promise<StoredRawUpdate[]>;
   saveRawUpdates(updates: TelegramUpdate[]): Promise<void>;
   deleteRawUpdatesForPoll(pollId: string): Promise<number>;
 
   // Removable Legacy bridge hooks
-  subscribeLegacyPolls(callback: (polls: LegacyPoll[]) => void): Unsubscribe;
+  subscribeLegacyPolls(
+    callback: (polls: LegacyPoll[]) => void,
+    onError?: (error: Error) => void,
+  ): Unsubscribe;
   saveLegacyPoll(poll: LegacyPoll): Promise<void>;
   deleteLegacyPoll(pollId: string): Promise<void>;
 }

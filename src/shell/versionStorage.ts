@@ -43,10 +43,14 @@ export function persistAppVersion(version: AppVersion): void {
   }
 
   if (typeof window !== 'undefined' && typeof window.history?.replaceState === 'function') {
-    const url = new URL(window.location.href);
-    if (url.searchParams.has('app')) {
-      url.searchParams.set('app', version);
-      window.history.replaceState({}, '', url.toString());
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('app')) {
+        url.searchParams.set('app', version);
+        window.history.replaceState({}, '', url.toString());
+      }
+    } catch {
+      // Ignore history.replaceState SecurityError in sandboxed iframes
     }
   }
 }

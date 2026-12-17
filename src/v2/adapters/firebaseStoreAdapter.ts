@@ -57,12 +57,28 @@ function extractPollId(update: TelegramUpdate): string | null {
   return update.poll?.id ?? update.poll_answer?.poll_id ?? null;
 }
 
+function forwardSubscriptionError(
+  onError: ((error: Error) => void) | undefined,
+): ((error: Error) => void) | undefined {
+  if (!onError) return undefined;
+  return (error) => {
+    onError(error instanceof Error ? error : new Error(String(error)));
+  };
+}
+
 export function createFirebaseStoreAdapter(): StoreAuthAdapter {
   return {
-    subscribeAuth(callback: (user: AuthUser | null) => void): Unsubscribe {
-      return onAuthStateChanged(auth, (firebaseUser) => {
-        callback(mapFirebaseUser(firebaseUser));
-      });
+    subscribeAuth(
+      callback: (user: AuthUser | null) => void,
+      onError?: (error: Error) => void,
+    ): Unsubscribe {
+      return onAuthStateChanged(
+        auth,
+        (firebaseUser) => {
+          callback(mapFirebaseUser(firebaseUser));
+        },
+        forwardSubscriptionError(onError),
+      );
     },
 
     async signInWithGoogle(): Promise<AuthUser> {
@@ -78,14 +94,21 @@ export function createFirebaseStoreAdapter(): StoreAuthAdapter {
       await logOut();
     },
 
-    subscribeV2Settings(callback: (settings: V2AppSettings | null) => void): Unsubscribe {
-      return onSnapshot(doc(db, 'v2Settings', 'app'), (snapshot) => {
-        if (!snapshot.exists()) {
-          callback(null);
-          return;
-        }
-        callback(snapshot.data() as V2AppSettings);
-      });
+    subscribeV2Settings(
+      callback: (settings: V2AppSettings | null) => void,
+      onError?: (error: Error) => void,
+    ): Unsubscribe {
+      return onSnapshot(
+        doc(db, 'v2Settings', 'app'),
+        (snapshot) => {
+          if (!snapshot.exists()) {
+            callback(null);
+            return;
+          }
+          callback(snapshot.data() as V2AppSettings);
+        },
+        forwardSubscriptionError(onError),
+      );
     },
 
     async saveV2Settings(settings: V2AppSettings): Promise<void> {
@@ -94,14 +117,19 @@ export function createFirebaseStoreAdapter(): StoreAuthAdapter {
 
     subscribeTelegramSettings(
       callback: (settings: SharedTelegramSettings) => void,
+      onError?: (error: Error) => void,
     ): Unsubscribe {
-      return onSnapshot(doc(db, 'settings', 'telegram'), (snapshot) => {
-        callback(
-          normalizeSharedTelegramSettings(
-            snapshot.exists() ? (snapshot.data() as Record<string, unknown>) : undefined,
-          ),
-        );
-      });
+      return onSnapshot(
+        doc(db, 'settings', 'telegram'),
+        (snapshot) => {
+          callback(
+            normalizeSharedTelegramSettings(
+              snapshot.exists() ? (snapshot.data() as Record<string, unknown>) : undefined,
+            ),
+          );
+        },
+        forwardSubscriptionError(onError),
+      );
     },
 
     async getTelegramSettings(): Promise<SharedTelegramSettings> {
@@ -129,13 +157,20 @@ export function createFirebaseStoreAdapter(): StoreAuthAdapter {
       });
     },
 
-    subscribeV2Polls(callback: (polls: V2Poll[]) => void): Unsubscribe {
-      return onSnapshot(collection(db, 'v2Polls'), (snapshot) => {
-        const polls = snapshot.docs
-          .map((item) => item.data() as V2Poll)
-          .sort((a, b) => b.createdAt - a.createdAt);
-        callback(polls);
-      });
+    subscribeV2Polls(
+      callback: (polls: V2Poll[]) => void,
+      onError?: (error: Error) => void,
+    ): Unsubscribe {
+      return onSnapshot(
+        collection(db, 'v2Polls'),
+        (snapshot) => {
+          const polls = snapshot.docs
+            .map((item) => item.data() as V2Poll)
+            .sort((a, b) => b.createdAt - a.createdAt);
+          callback(polls);
+        },
+        forwardSubscriptionError(onError),
+      );
     },
 
     async getV2Poll(pollId: string): Promise<V2Poll | null> {
@@ -168,13 +203,20 @@ export function createFirebaseStoreAdapter(): StoreAuthAdapter {
       await deleteDoc(doc(db, 'v2Polls', pollId));
     },
 
-    subscribeV2Players(callback: (players: Player[]) => void): Unsubscribe {
-      return onSnapshot(collection(db, 'v2Players'), (snapshot) => {
-        const players = snapshot.docs
-          .map((item) => item.data() as Player)
-          .sort((a, b) => a.name.localeCompare(b.name));
-        callback(players);
-      });
+    subscribeV2Players(
+      callback: (players: Player[]) => void,
+      onError?: (error: Error) => void,
+    ): Unsubscribe {
+      return onSnapshot(
+        collection(db, 'v2Players'),
+        (snapshot) => {
+          const players = snapshot.docs
+            .map((item) => item.data() as Player)
+            .sort((a, b) => a.name.localeCompare(b.name));
+          callback(players);
+        },
+        forwardSubscriptionError(onError),
+      );
     },
 
     async saveV2Player(player: Player): Promise<void> {
@@ -188,14 +230,19 @@ export function createFirebaseStoreAdapter(): StoreAuthAdapter {
     subscribeRawUpdatesForPoll(
       pollId: string,
       callback: (updates: StoredRawUpdate[]) => void,
+      onError?: (error: Error) => void,
     ): Unsubscribe {
       const q = query(collection(db, 'rawUpdates'), where('pollId', '==', pollId));
-      return onSnapshot(q, (snapshot) => {
-        const updates = snapshot.docs
-          .map((item) => item.data() as StoredRawUpdate)
-          .sort((a, b) => a.update_id - b.update_id);
-        callback(updates);
-      });
+      return onSnapshot(
+        q,
+        (snapshot) => {
+          const updates = snapshot.docs
+            .map((item) => item.data() as StoredRawUpdate)
+            .sort((a, b) => a.update_id - b.update_id);
+          callback(updates);
+        },
+        forwardSubscriptionError(onError),
+      );
     },
 
     async getRawUpdatesForPoll(pollId: string): Promise<StoredRawUpdate[]> {
@@ -244,13 +291,20 @@ export function createFirebaseStoreAdapter(): StoreAuthAdapter {
       return snapshot.docs.length;
     },
 
-    subscribeLegacyPolls(callback: (polls: LegacyPoll[]) => void): Unsubscribe {
-      return onSnapshot(collection(db, 'polls'), (snapshot) => {
-        const polls = snapshot.docs
-          .map((item) => item.data() as LegacyPoll)
-          .sort((a, b) => b.createdAt - a.createdAt);
-        callback(polls);
-      });
+    subscribeLegacyPolls(
+      callback: (polls: LegacyPoll[]) => void,
+      onError?: (error: Error) => void,
+    ): Unsubscribe {
+      return onSnapshot(
+        collection(db, 'polls'),
+        (snapshot) => {
+          const polls = snapshot.docs
+            .map((item) => item.data() as LegacyPoll)
+            .sort((a, b) => b.createdAt - a.createdAt);
+          callback(polls);
+        },
+        forwardSubscriptionError(onError),
+      );
     },
 
     async saveLegacyPoll(poll: LegacyPoll): Promise<void> {
