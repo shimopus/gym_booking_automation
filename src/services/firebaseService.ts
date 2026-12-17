@@ -1,6 +1,8 @@
 import { db, auth } from '../firebase';
-import { collection, doc, setDoc, deleteDoc, addDoc, query, where, getDocs, writeBatch } from 'firebase/firestore';
+import { collection, doc, setDoc, deleteDoc, query, where, getDoc, getDocs, writeBatch, runTransaction } from 'firebase/firestore';
 import { ActivePoll, BotMessage } from '../types';
+
+const FIRESTORE_BATCH_LIMIT = 450;
 
 export const savePollToFirebase = async (poll: ActivePoll) => {
   if (!auth.currentUser) return;
@@ -29,23 +31,32 @@ export const saveRawUpdatesToFirebase = async (updates: any[]) => {
   if (!auth.currentUser || updates.length === 0) return;
   try {
     const rawUpdatesCollection = collection(db, 'rawUpdates');
-    for (const update of updates) {
-      const pollId = update.poll?.id || update.poll_answer?.poll_id || update.pollId || null;
-      
-      const docData = {
-        ...update,
-        pollId,
-        processed: false
-      };
+    for (let i = 0; i < updates.length; i += FIRESTORE_BATCH_LIMIT) {
+      const chunk = updates.slice(i, i + FIRESTORE_BATCH_LIMIT);
+      const batch = writeBatch(db);
 
-      if (update.update_id) {
-        await setDoc(doc(rawUpdatesCollection, update.update_id.toString()), docData);
-      } else {
-        await addDoc(rawUpdatesCollection, docData);
+      for (const update of chunk) {
+        const pollId = update.poll?.id || update.poll_answer?.poll_id || update.pollId || null;
+        const docData = JSON.parse(
+          JSON.stringify({
+            ...update,
+            pollId,
+            processed: false,
+          }),
+        );
+
+        const docRef =
+          update.update_id !== undefined && update.update_id !== null
+            ? doc(rawUpdatesCollection, String(update.update_id))
+            : doc(rawUpdatesCollection);
+        batch.set(docRef, docData);
       }
+
+      await batch.commit();
     }
   } catch (err) {
     console.error('Failed to save raw updates to Firebase', err);
+    throw err;
   }
 };
 
@@ -85,19 +96,28 @@ export const permanentlyDeletePollFromFirebase = async (pollId: string) => {
     await deleteDoc(doc(db, 'polls', pollId));
     await deleteDoc(doc(db, 'deletedPolls', pollId));
 
-    // Cleanup rawUpdates for this poll
+    const v2Snap = await getDoc(doc(db, 'v2Polls', pollId));
+    if (v2Snap.exists()) {
+      return;
+    }
+
+    // Cleanup rawUpdates for this poll (chunked safely under Firestore batch limit)
     const q = query(collection(db, 'rawUpdates'), where('pollId', '==', pollId));
     const snapshot = await getDocs(q);
-    
+
     if (!snapshot.empty) {
-      const batch = writeBatch(db);
-      snapshot.docs.forEach((doc) => {
-        batch.delete(doc.ref);
-      });
-      await batch.commit();
+      for (let i = 0; i < snapshot.docs.length; i += FIRESTORE_BATCH_LIMIT) {
+        const chunk = snapshot.docs.slice(i, i + FIRESTORE_BATCH_LIMIT);
+        const batch = writeBatch(db);
+        chunk.forEach((docSnap) => {
+          batch.delete(docSnap.ref);
+        });
+        await batch.commit();
+      }
     }
   } catch (err) {
     console.error('Failed to permanently delete poll from Firebase', err);
+    throw err;
   }
 };
 
@@ -111,12 +131,23 @@ export const deletePollFromFirebase = async (pollId: string, pollData?: ActivePo
   }
 };
 
-export const saveLastUpdateId = async (id: number) => {
-  if (!auth.currentUser) return;
+export const saveLastUpdateId = async (id: number): Promise<number | undefined> => {
+  if (!auth.currentUser) return undefined;
   try {
-    await setDoc(doc(db, 'settings', 'telegram'), { lastUpdateId: id }, { merge: true });
+    const settingsRef = doc(db, 'settings', 'telegram');
+    return await runTransaction(db, async (tx) => {
+      const snapshot = await tx.get(settingsRef);
+      const existing =
+        snapshot.exists() && typeof snapshot.data()?.lastUpdateId === 'number'
+          ? (snapshot.data()!.lastUpdateId as number)
+          : 0;
+      const nextLastUpdateId = Math.max(existing, id);
+      tx.set(settingsRef, { lastUpdateId: nextLastUpdateId }, { merge: true });
+      return nextLastUpdateId;
+    });
   } catch (err) {
     console.error('Failed to save lastUpdateId', err);
+    throw err;
   }
 };
 

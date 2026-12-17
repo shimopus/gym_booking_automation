@@ -32,6 +32,7 @@ describe('legacyBridge/createMirror', () => {
     expect(stub).toEqual({
       id: 'tg_poll_42',
       messageId: 1099,
+      chatId: '-1001111111111',
       question: 'Кто готов закоммититься на зал - голосуем! 🏐',
       options: [
         { text: 'Tue 12/15 | 8PM - 10PM | VB1', price2h: 220 },
@@ -72,6 +73,7 @@ describe('legacyBridge/createMirror', () => {
       {
         id: 'tg_poll_88',
         messageId: 2055,
+        chatId: '-1002222222222',
         question: 'Weekly games',
         options: [
           { text: 'Tue 12/15 | 8PM - 10PM | VB1', price2h: 220 },

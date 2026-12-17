@@ -1,12 +1,24 @@
 import { useEffect } from 'react';
 import { doc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { savePollToFirebase } from '../services/firebaseService';
+import { saveLastUpdateId, savePollToFirebase } from '../services/firebaseService';
+import { isAllowlistedUser } from '../v2/constants';
+import type { AuthUser } from '../v2/types';
+
+function toAuthUser(user: any): AuthUser | null {
+  if (!user) return null;
+  return {
+    uid: String(user.uid ?? ''),
+    email: typeof user.email === 'string' ? user.email : null,
+    emailVerified: Boolean(user.emailVerified),
+    displayName: typeof user.displayName === 'string' ? user.displayName : null,
+  };
+}
 
 export function useMigration(user: any, isAuthReady: boolean) {
   useEffect(() => {
     const migrateData = async () => {
-      if (!user || !isAuthReady) return;
+      if (!isAuthReady || !isAllowlistedUser(toAuthUser(user))) return;
       if (localStorage.getItem('hasMigratedToFirebase') === 'true') return;
 
       console.log('Migrating local data to Firebase...');
@@ -38,10 +50,19 @@ export function useMigration(user: any, isAuthReady: boolean) {
           const settingsObj: any = {};
           if (localToken) settingsObj.tgBotToken = localToken;
           if (localChatId) settingsObj.tgChatId = localChatId;
-          if (localLastUpdateId) settingsObj.lastUpdateId = Number(localLastUpdateId);
-          
-          await setDoc(doc(db, 'settings', 'telegram'), settingsObj, { merge: true });
-          migratedSomething = true;
+
+          if (Object.keys(settingsObj).length > 0) {
+            await setDoc(doc(db, 'settings', 'telegram'), settingsObj, { merge: true });
+            migratedSomething = true;
+          }
+
+          if (localLastUpdateId) {
+            const parsedLastUpdateId = Number(localLastUpdateId);
+            if (Number.isFinite(parsedLastUpdateId) && parsedLastUpdateId > 0) {
+              await saveLastUpdateId(parsedLastUpdateId);
+              migratedSomething = true;
+            }
+          }
         } catch (err) {
           console.error('Failed to migrate settings', err);
         }
