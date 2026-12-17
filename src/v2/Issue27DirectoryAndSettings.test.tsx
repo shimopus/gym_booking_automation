@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryAdapters } from './adapters/inMemoryAdapters';
 import { ALLOWLISTED_EMAILS, DEFAULT_V2_SETTINGS } from './constants';
@@ -714,6 +714,8 @@ describe('Issue #27 — Directory, Organizers, Settings, Collector, and Legacy I
 
       // Stop Poll snapshot also preserves customName + cleared handle
       fireEvent.click(screen.getByRole('button', { name: 'Stop Poll' }));
+      const stopConfirmDialog = await screen.findByRole('dialog', { name: 'Stop Poll?' });
+      fireEvent.click(within(stopConfirmDialog).getByRole('button', { name: 'Stop Poll' }));
       await waitFor(async () => {
         const stopped = await adapters.store.getV2Poll('poll_v2_custom');
         expect(stopped?.stage).toBe('stopped');
