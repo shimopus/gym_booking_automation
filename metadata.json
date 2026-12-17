@@ -1,5 +1,5 @@
 {
-  "name": "Court Availability Finder",
-  "description": "Find available volleyball court slots of 2 hours or more on weekdays from JSON data.",
+  "name": "Volleyball Court Bot",
+  "description": "Organize group volleyball sign-ups in Telegram: create court Session polls, manage Rosters, publish Lineups, split Court Prices, and track payments live.",
   "requestFramePermissions": []
 }

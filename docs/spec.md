@@ -1,7 +1,7 @@
 # Volleyball Court Bot — Product Specification (Use Cases & Features)
 
 ## Main Goal
-Help authorized organizers run group volleyball sign-ups through Telegram: create weekly court-slot polls, collect votes in first-come-first-served order, select sessions and finalize rosters, auto-calculate split court costs, publish lineups and payment lists to the group chat, and track who has paid live in Telegram.
+Help authorized **Organizers** run group volleyball sign-ups through Telegram: create weekly **Session** polls, collect votes in first-come-first-served order, select Sessions and finalize **Rosters**, auto-calculate split **Court Prices**, publish **Lineups** and **Payment Summaries** to the group chat, and track who has paid live in Telegram.
 
 ---
 
@@ -10,40 +10,42 @@ Help authorized organizers run group volleyball sign-ups through Telegram: creat
 
 ---
 
-## 1. Access, Settings & Player Directory
-- **Allowlisted Multi-Admin Access & Cloud Sync:** Access is restricted to a hardcoded allowlist of authorized Google accounts (`shimopus@gmail.com`, `oulmacheva.a@gmail.com`). All polls, players, and settings stay synced in the cloud across devices and organizers.
-- **Data Continuity & Rollout Safety:** The rewrite launches side-by-side with the legacy app behind a top-bar switcher (defaulting to Legacy initially), sharing `rawUpdates` and `settings/telegram` while using clean `v2` collections (`v2Polls`, `v2Players`, `v2Settings`) and a temporary bridge for automatic New→Legacy fallback and explicit Legacy→New import of active polls. *(See [ADR 0002](./adr/0002-client-only-firebase-stack.md) and [ADR 0003](./adr/0003-side-by-side-rewrite-coexistence.md).)*
-- **Configurable Settings:**
-  - **Telegram Bot Token:** Connects the app to the group's bot.
+## 1. Access, Settings & Central Player Directory
+- **Allowlisted Multi-Organizer Access & Cloud Sync:** Access is restricted to a hardcoded allowlist of authorized Google accounts (`shimopus@gmail.com`, `oulmacheva.a@gmail.com`). All polls, Players, and settings stay synced in the cloud across devices and Organizers.
+- **Data Continuity & Rollout Safety:** The rewrite launches side-by-side with the legacy app behind a floating bottom-right switcher pill (defaulting to Legacy initially), sharing `rawUpdates` and `settings/telegram` while using clean `v2` collections (`v2Polls`, `v2Players`, `v2Settings`) and a temporary bridge for automatic New→Legacy fallback and explicit Legacy→New import of active polls. *(See [ADR 0002](./adr/0002-client-only-firebase-stack.md) and [ADR 0003](./adr/0003-side-by-side-rewrite-coexistence.md).)*
+- **Configurable Settings (`v2Settings/app` & shared `settings/telegram`):**
+  - **Telegram Bot Token:** Connects the app to the group's bot (shared in `settings/telegram`).
   - **Target Group Chats:** Manage saved Telegram chats and choose which chat receives polls and messages.
-  - **Default Hourly Rate:** Default court cost per hour (e.g., $110/hour) used to initialize session prices.
+  - **Default Hourly Rate:** Default court cost per hour (e.g., $110/hour) used to initialize Session Court Prices.
   - **Court List:** Editable list of usual courts (e.g., VB1–3, MS4–7, BBallA/B).
-  - **Payment Instructions:** Default payment header/note (e.g., Zelle phone number and message) included in every payment summary.
-  - **Organizer Handle(s):** Telegram username(s) automatically marked as paid when generating payment summaries.
+  - **Payment Summary Title:** Default header title for generated Payment Summaries.
+  - **Payment Instructions Template (`{zelle}`):** Default template (e.g., `Деньги переводим по Zelle: {zelle}`) that substitutes `{zelle}` with the selected **Collector**'s configured Zelle phone or email.
+  - **Fallback Payment Instructions:** Default payment note used whenever the selected Collector has no Zelle value configured or no Organizers have Zelle set.
+  - **Organizers & Default Collector:** Designate Players from the Central Player Directory (or create manual Players) as **Organizers** (`organizers`, alongside backwards-compatible legacy `organizerHandles` entries). Every configured Organizer is automatically marked **Paid** (`✅`) when generating Payment Summaries. Each Organizer can store a **Zelle** phone or email, and one Organizer can be selected as the **default Collector** (`defaultCollectorPlayerId`; if unset, the app picks the first Organizer with a non-empty Zelle value).
 - **Central Player Directory:**
-  - Automatically maintains a shared list of every player who has ever voted in a poll (name, Telegram handle, Telegram identity) or been entered manually in any previous or current poll.
-  - Lets organizers search and pick known players without re-entering their names or Telegram handles from scratch.
-  - Adding a new manual player automatically saves them to the directory for immediate reuse across other sessions and future polls.
+  - Automatically maintains a shared directory of every **Player** who has ever voted in a poll (name, Telegram handle, Telegram User ID) or been entered manually in any previous or current poll.
+  - Lets Organizers search and pick known Players without re-entering their names or Telegram handles from scratch.
+  - Adding a new manual Player automatically saves them to the Central Player Directory for immediate reuse across other Sessions and future polls.
 
 ---
 
 ## 2. Creating & Sending Court Polls
 - **Poll Question:** Editable question pre-filled with a default prompt (e.g., `"Кто готов закоммититься на зал - голосуем! 🏐"`).
-- **Structured Slot Builder (1 to 10 options):**
+- **Structured Session Builder (1 to 10 Poll Options):**
   - Pick a **date**, **start time** (default 8:00 PM), **duration** (1 to 4 hours in 30-minute steps, default 2 hours), and **court** (from the configured court list).
-  - Each session's **court price** is calculated automatically from duration × hourly rate.
-  - Adding another option copies the previous option's date, start time, and duration to speed up entry; individual options can be cleared or removed.
-- **Consistent Formatting & Confirmation Preview:** Formats each option cleanly (e.g., `Tue 12/15 | 8PM - 10PM | VB1`) and shows a Telegram-style confirmation preview before publishing.
-- **Smart Single-Option Handling:** Polls are sent as public, multi-answer polls. If only one Session is entered, a `"Can't make it ❌"` **Fallback Option** is shown upfront in the preview and sent directly on the first request; it has no Court Price and is automatically excluded from Rosters, Lineups, and cost splits.
+  - Each Session's **Court Price** is calculated automatically from duration × hourly rate (or overridden per Session and resettable back to automatic calculation).
+  - Adding another Session copies the previous Session's date, start time, and duration to speed up entry; individual Sessions can be cleared or removed.
+- **Consistent Formatting & Confirmation Preview:** Formats each Session cleanly (e.g., `Tue 12/15 | 8PM - 10PM | VB1`) and shows a Telegram-style confirmation preview before publishing.
+- **Smart Single-Session Handling:** Polls are sent as public, multi-answer polls. If only one Session is entered, a `"Can't make it ❌"` **Fallback Option** is shown upfront in the preview and sent directly on the first request; it has no Court Price and is automatically excluded from Rosters, Lineups, and cost splits.
 
 ---
 
 ## 3. Monitoring Active Polls & Syncing Votes
-- **Polls Overview:** View all active polls with their current stage (`Live`, `Stopped`, or `Finalized`), per-session vote counts and progress, creation date, and total unique voters.
-- **Inspecting Vote Breakdown:** View who voted for each session and in what order, along with live cost estimates per player based on current votes and each session's court price.
+- **Polls Overview:** View all active polls with their current **Poll Stage** (`Live`, `Stopped`, or `Finalized`), per-Session vote counts and progress, creation date, and total unique voters.
+- **Inspecting Vote Breakdown:** View who voted for each Session and in what order, along with live cost estimates per Player based on current votes and each Session's Court Price.
 - **Automatic & Manual Vote Sync:** Syncs new, changed, and retracted votes from Telegram automatically (every 30 seconds and when returning to the app) as well as on demand via **Refresh Results**. *(See [ADR 0001: Telegram Poll Synchronization](./adr/0001-telegram-poll-synchronization.md) for how vote synchronization works.)*
-- **First-Come-First-Served Order & External Changes:** Preserves voting order per session and detects when a poll is closed directly in Telegram.
-- **Stage-Focused View:** While a poll is open or being prepared, votes and roster controls are front and center. Once lineups and payments are published, payment tracking becomes the primary view while original poll results remain accessible whenever needed.
+- **First-Come-First-Served Order & External Changes:** Preserves voting order per Session and detects when a poll is closed directly in Telegram.
+- **Stage-Focused View:** While a poll is `Live` or `Stopped`, votes and Roster controls are front and center. Once Lineups and the Payment Summary are published (`Finalized`), live payment tracking becomes the primary view while original poll results remain accessible whenever needed.
 
 ---
 
@@ -54,34 +56,35 @@ Help authorized organizers run group volleyball sign-ups through Telegram: creat
 ---
 
 ## 5. Stopping a Poll, Preparing Rosters & Publishing
-- **Clear Stop-Before-Edit Requirement:** While a poll is still live, votes are read-only and it is clearly communicated that the poll must be **stopped** before making roster changes.
-- **Stopping a Poll:** Closes voting in Telegram, fetches any last-second votes, and unlocks the unified roster preparation and publishing workflow.
-- **Choose Sessions to Include or Exclude:** No fixed 12/18 caps; organizers explicitly select which Sessions go into the final Lineups and exclude any Sessions that shouldn't be scheduled. Publishing requires **at least 3 selected players** per included Session (blocking sessions with ≤ 2 players until more players are added or the Session is excluded).
-- **Confirm or Override Court Price per Session:** Each session carries a set court price (saved automatically when adjusted).
+- **Clear Stop-Before-Edit Requirement:** While a poll is `Live`, votes are read-only and it is clearly communicated that the poll must be **stopped** before making Roster changes.
+- **Stopping a Poll:** Closes voting in Telegram, fetches any last-second votes, and unlocks the unified Roster preparation and publishing workflow.
+- **Choose Sessions to Include or Exclude:** No fixed 12/18 caps; Organizers explicitly select which Sessions go into the final Lineups and exclude any Sessions that shouldn't be scheduled. Publishing requires **at least 3 selected Players** per included Session (blocking Sessions with ≤ 2 Players until more Players are added or the Session is excluded).
+- **Confirm or Override Court Price per Session:** Each Session carries a set Court Price (saved automatically when adjusted).
 - **Adjust Session Rosters (Unified with Review & Publishing):**
-  - **Reorder players** within a session to adjust lineup order.
-  - **Unselect / re-select players** for a specific session so unselected voters do not go into that session's lineup (and are excluded from its cost split).
-  - **Add players from voters or the Central Player Directory:** Pick any player who voted for another session or anyone from the central directory of past/manual players.
-  - **Add a new manual player:** Enter a walk-in player (name + optional Telegram handle); they are immediately saved to the Central Player Directory so they can be added to other sessions or future polls without re-entering details.
+  - **Reorder Players** within a Session to adjust Lineup order.
+  - **Unselect / re-select Players** for a specific Session so unselected Players do not go into that Session's Lineup (and are excluded from its cost split).
+  - **Add Players from voters or the Central Player Directory:** Pick any Player who voted for another Session or anyone from the Central Player Directory of past/manual Players.
+  - **Add a new manual Player:** Enter a manual Player (name + optional Telegram handle and optional Telegram User ID); they are immediately saved to the Central Player Directory so they can be added to other Sessions or future polls without re-entering details.
 - **Automatic Cost-Split Recalculation:**
-  - Whenever votes, selected players, included sessions, or a session's court price change, the app automatically recalculates how much each player owes.
-  - All selected players in a session split that session's full court price evenly, with each person's share **rounded up to the nearest $0.50** so the full court price is always covered.
-  - Each player's total payment is the sum of their rounded shares across all included sessions they are playing in.
+  - Whenever votes, selected Players, included Sessions, or a Session's Court Price change, the app automatically recalculates how much each Player owes.
+  - All selected Players in a Session split that Session's full Court Price evenly, with each person's share **rounded up to the nearest $0.50** so the full Court Price is always covered.
+  - Each Player's total payment is the sum of their rounded shares across all included Sessions they are playing in.
 - **Live Preview & Publish to Telegram:**
-  - Shows live previews of the exact messages that will be sent, updating immediately as you adjust sessions, prices, or rosters:
-    - **Lineup Messages:** One numbered roster message per included session, tagging each player by Telegram username or clickable name.
-    - **Payment Summary:** One consolidated, alphabetical **Summary Payments** message listing every playing participant, their total owed across all included sessions, the editable header/payment instructions, a warning note if any included session is missing a price, and initial paid/unpaid markers (auto-marking configured organizer handle(s) as paid `✅` and everyone else as unpaid `❌`).
-  - **Total to Collect (App-Only):** Displays the total amount to be collected across all players right alongside the payment preview for organizer verification — **not sent to Telegram**.
-  - **Publish & Finalize:** Sends the lineup messages and payment summary to Telegram and marks the poll **Finalized** so lineups cannot be accidentally sent twice.
+  - Shows live previews of the exact messages that will be sent, updating immediately as you adjust Sessions, Court Prices, or Rosters:
+    - **Lineup Messages:** One numbered Lineup message per included Session, tagging each Player by Telegram username or clickable Telegram User ID mention.
+    - **Collector Selection & Payment Instructions:** Before publishing, pick the **Collector** (any configured Organizer) to auto-fill the `{zelle}` Payment Instructions Template with that Collector's Zelle (falling back to the configured fallback instructions if the Collector has no Zelle, or customizing the instructions inline).
+    - **Payment Summary:** One consolidated, alphabetical **Payment Summary** message listing every playing Player, their total owed across all included Sessions, the editable title/payment instructions, a warning note if any included Session is missing a Court Price, and initial paid/unpaid markers (auto-marking configured Organizers as paid `✅` and everyone else as unpaid `❌`).
+  - **Total to Collect (App-Only):** Displays the total amount to be collected across all Players right alongside the Payment Summary preview for Organizer verification — **not sent to Telegram**.
+  - **Publish & Finalize:** Sends the Lineup messages and Payment Summary to Telegram and marks the poll **Finalized** so Lineups cannot be accidentally sent twice.
 
 ---
 
 ## 6. Live Payment Tracking
-- **Structured Payment Tracker:** Inside a finalized poll, view the live payment summary and manage payments through structured controls—every change automatically regenerates and updates the live payment message in Telegram cleanly:
+- **Structured Payment Tracker:** Inside a `Finalized` poll, view the live Payment Summary and manage payments through structured controls—every change automatically regenerates and updates the live Payment Summary message in Telegram cleanly:
   - Edit the **Header / Payment Note** (title and payment instructions).
-  - Toggle **Paid / Unpaid** per player to immediately flip `✅` / `❌` on Telegram.
-  - Edit a player's **name**, **Telegram handle**, or **dollar amount** inline.
-  - **Add** a new person (from the Central Player Directory or manually) or **remove** an existing one.
+  - Toggle **Paid / Unpaid** per Player to immediately flip `✅` / `❌` on Telegram.
+  - Edit a Player's **name**, **Telegram handle**, **Telegram User ID**, or **dollar amount** inline.
+  - **Add** a new Player (from the Central Player Directory or manually) or **remove** an existing one (with confirmation).
   - View the live **Total to collect** (app-only, not sent to Telegram).
 
 ---

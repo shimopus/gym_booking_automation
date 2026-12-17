@@ -1,19 +1,223 @@
 {
   "entities": {
-    "PollOption": {
-      "title": "PollOption",
-      "description": "An option in a poll",
+    "V2PollOption": {
+      "title": "V2PollOption",
+      "description": "A selectable Poll Option (Session or Fallback Option) in a v2 poll",
+      "type": "object",
+      "properties": {
+        "text": { "type": "string" },
+        "courtPrice": { "type": "number" },
+        "isFallback": { "type": "boolean" }
+      },
+      "required": ["text", "isFallback"]
+    },
+    "RosterPlayerEntry": {
+      "title": "RosterPlayerEntry",
+      "description": "Frozen/working Player entry on a Stopped or Finalized v2 poll Roster",
+      "type": "object",
+      "properties": {
+        "playerId": { "type": "string" },
+        "telegramUserId": { "type": "number" },
+        "isManual": { "type": "boolean" },
+        "name": { "type": "string" },
+        "username": { "type": "string" },
+        "optionIds": { "type": "array", "items": { "type": "number" } },
+        "optionVotedAt": { "type": "object", "additionalProperties": { "type": "number" } }
+      },
+      "required": ["playerId", "name", "optionIds", "optionVotedAt"]
+    },
+    "PublishedLineup": {
+      "title": "PublishedLineup",
+      "description": "Published Lineup message sent to Telegram for an included Session",
+      "type": "object",
+      "properties": {
+        "optionIndex": { "type": "number" },
+        "messageId": { "type": "number" },
+        "chatId": { "type": "string" },
+        "text": { "type": "string" },
+        "sentAt": { "type": "number" }
+      },
+      "required": ["optionIndex", "messageId", "chatId", "text", "sentAt"]
+    },
+    "PaymentSummaryRow": {
+      "title": "PaymentSummaryRow",
+      "description": "A billed Player row in a live Payment Summary",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "playerId": { "type": "string" },
+        "telegramUserId": { "type": "number" },
+        "name": { "type": "string" },
+        "username": { "type": "string" },
+        "amount": { "type": "number" },
+        "paid": { "type": "boolean" }
+      },
+      "required": ["id", "name", "amount", "paid"]
+    },
+    "PaymentSummaryState": {
+      "title": "PaymentSummaryState",
+      "description": "Published Payment Summary message and structured payment rows",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "number" },
+        "chatId": { "type": "string" },
+        "title": { "type": "string" },
+        "instructions": { "type": "string" },
+        "rows": { "type": "array", "items": { "$ref": "PaymentSummaryRow" } },
+        "hasMissingPriceWarning": { "type": "boolean" },
+        "renderedText": { "type": "string" },
+        "sentAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": [
+        "messageId",
+        "chatId",
+        "title",
+        "instructions",
+        "rows",
+        "hasMissingPriceWarning",
+        "renderedText",
+        "sentAt",
+        "updatedAt"
+      ]
+    },
+    "V2Poll": {
+      "title": "V2Poll",
+      "description": "A v2 Telegram court poll document",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "messageId": { "type": "number" },
+        "chatId": { "type": "string" },
+        "question": { "type": "string" },
+        "options": { "type": "array", "items": { "$ref": "V2PollOption" } },
+        "createdAt": { "type": "number" },
+        "stage": { "type": "string", "enum": ["live", "stopped", "finalized"] },
+        "archived": { "type": "boolean" },
+        "archivedAt": { "type": "number" },
+        "stoppedAt": { "type": "number" },
+        "finalizedAt": { "type": "number" },
+        "rosterPlayers": { "type": "object", "additionalProperties": { "$ref": "RosterPlayerEntry" } },
+        "sessionPlayerOrder": {
+          "type": "object",
+          "additionalProperties": { "type": "array", "items": { "type": "string" } }
+        },
+        "excludedSessionIndices": { "type": "array", "items": { "type": "number" } },
+        "unselectedSessionPlayers": {
+          "type": "object",
+          "additionalProperties": { "type": "array", "items": { "type": "string" } }
+        },
+        "draftPaymentTitle": { "type": "string" },
+        "draftPaymentInstructions": { "type": "string" },
+        "publishedLineups": { "type": "array", "items": { "$ref": "PublishedLineup" } },
+        "paymentSummary": { "$ref": "PaymentSummaryState" }
+      },
+      "required": ["id", "messageId", "chatId", "question", "options", "createdAt", "stage", "archived"]
+    },
+    "V2Player": {
+      "title": "V2Player",
+      "description": "A Player record in the Central Player Directory",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "telegramUserId": { "type": "number" },
+        "name": { "type": "string" },
+        "username": { "type": "string" },
+        "customName": { "type": "boolean" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "name", "createdAt", "updatedAt"]
+    },
+    "SavedChat": {
+      "title": "SavedChat",
+      "description": "Saved Telegram target group chat",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" }
+      },
+      "required": ["id", "label"]
+    },
+    "OrganizerConfig": {
+      "title": "OrganizerConfig",
+      "description": "A Player designated as an Organizer and optional Zelle Collector",
+      "type": "object",
+      "properties": {
+        "playerId": { "type": "string" },
+        "name": { "type": "string" },
+        "username": { "type": "string" },
+        "telegramUserId": { "type": "number" },
+        "zelle": { "type": "string" }
+      },
+      "required": ["playerId", "name"]
+    },
+    "V2Settings": {
+      "title": "V2Settings",
+      "description": "v2 application configuration (stored at v2Settings/app)",
+      "type": "object",
+      "properties": {
+        "savedChats": { "type": "array", "items": { "$ref": "SavedChat" } },
+        "activeChatId": { "type": "string" },
+        "defaultHourlyRate": { "type": "number" },
+        "courts": { "type": "array", "items": { "type": "string" } },
+        "paymentSummaryTitle": { "type": "string" },
+        "paymentInstructions": { "type": "string" },
+        "paymentInstructionsTemplate": { "type": "string" },
+        "organizerHandles": { "type": "array", "items": { "type": "string" } },
+        "organizers": { "type": "array", "items": { "$ref": "OrganizerConfig" } },
+        "defaultCollectorPlayerId": { "type": "string" },
+        "defaultPollQuestion": { "type": "string" }
+      },
+      "required": [
+        "savedChats",
+        "activeChatId",
+        "defaultHourlyRate",
+        "courts",
+        "paymentSummaryTitle",
+        "paymentInstructions",
+        "organizerHandles",
+        "defaultPollQuestion"
+      ]
+    },
+    "RawUpdate": {
+      "title": "RawUpdate",
+      "description": "Append-only raw Telegram Bot API update shared by Legacy and v2",
+      "type": "object",
+      "properties": {
+        "update_id": { "type": "number" },
+        "poll": { "type": "object" },
+        "poll_answer": { "type": "object" },
+        "pollId": { "type": ["string", "null"] },
+        "processed": { "type": "boolean" }
+      },
+      "required": ["update_id", "pollId", "processed"]
+    },
+    "SharedTelegramSettings": {
+      "title": "SharedTelegramSettings",
+      "description": "Shared Telegram bot token and monotonic update offset (settings/telegram)",
+      "type": "object",
+      "properties": {
+        "lastUpdateId": { "type": "number" },
+        "tgBotToken": { "type": "string" },
+        "tgChatId": { "type": "string" },
+        "defaultHourlyPrice": { "type": "number" }
+      }
+    },
+    "LegacyPollOption": {
+      "title": "LegacyPollOption",
+      "description": "A poll option in a Legacy poll",
       "type": "object",
       "properties": {
         "text": { "type": "string" },
         "voter_count": { "type": "number" },
         "price2h": { "type": "number" }
       },
-      "required": ["text", "voter_count"]
+      "required": ["text"]
     },
-    "VoterInfo": {
-      "title": "VoterInfo",
-      "description": "Information about a voter",
+    "LegacyVoterInfo": {
+      "title": "LegacyVoterInfo",
+      "description": "Voter answer entry in a Legacy poll",
       "type": "object",
       "properties": {
         "userId": { "type": "number" },
@@ -24,9 +228,9 @@
       },
       "required": ["userId", "name", "optionIds", "votedAt"]
     },
-    "SentSummary": {
-      "title": "SentSummary",
-      "description": "Summary of a sent poll",
+    "LegacySentSummary": {
+      "title": "LegacySentSummary",
+      "description": "Legacy payment summary snapshot",
       "type": "object",
       "properties": {
         "messageId": { "type": "number" },
@@ -44,16 +248,16 @@
               "total": { "type": "number" },
               "paid": { "type": "boolean" }
             },
-            "required": ["userId", "name", "total", "paid"]
+            "required": ["name", "total", "paid"]
           }
         },
         "timestamp": { "type": "number" }
       },
       "required": ["messageId", "chatId", "text", "users", "timestamp"]
     },
-    "SentLineup": {
-      "title": "SentLineup",
-      "description": "Lineup sent to Telegram",
+    "LegacySentLineup": {
+      "title": "LegacySentLineup",
+      "description": "Legacy lineup message snapshot",
       "type": "object",
       "properties": {
         "messageId": { "type": "number" },
@@ -64,83 +268,58 @@
       },
       "required": ["messageId", "chatId", "text", "optionIndex", "timestamp"]
     },
-    "ActivePoll": {
-      "title": "ActivePoll",
-      "description": "An active poll",
+    "LegacyPoll": {
+      "title": "LegacyPoll",
+      "description": "Legacy-coexistence poll document (ADR-0003)",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
         "messageId": { "type": "number" },
         "question": { "type": "string" },
-        "options": { "type": "array", "items": { "$ref": "PollOption" } },
+        "options": { "type": "array", "items": { "$ref": "LegacyPollOption" } },
         "totalVoterCount": { "type": "number" },
         "createdAt": { "type": "number" },
-        "voterAnswers": { "type": "object", "additionalProperties": { "$ref": "VoterInfo" } },
-        "sentSummaries": { "type": "array", "items": { "$ref": "SentSummary" } },
-        "sentLineups": { "type": "array", "items": { "$ref": "SentLineup" } }
+        "deletedAt": { "type": "number" },
+        "isStopped": { "type": "boolean" },
+        "voterAnswers": { "type": "object", "additionalProperties": { "$ref": "LegacyVoterInfo" } },
+        "optionVoterOrder": {
+          "type": "object",
+          "additionalProperties": { "type": "array", "items": { "type": "number" } }
+        },
+        "sentSummaries": { "type": "array", "items": { "$ref": "LegacySentSummary" } },
+        "sentLineups": { "type": "array", "items": { "$ref": "LegacySentLineup" } }
       },
-      "required": ["id", "messageId", "question", "options", "totalVoterCount", "createdAt"]
-    },
-    "RawUpdate": {
-      "title": "RawUpdate",
-      "description": "Raw update from Telegram",
-      "type": "object",
-      "properties": {
-        "update_id": { "type": "number" },
-        "pollId": { "type": "string" },
-        "processed": { "type": "boolean" },
-        "timestamp": { "type": "number" }
-      },
-      "required": ["timestamp"]
-    },
-    "Settings": {
-      "title": "Settings",
-      "description": "App settings",
-      "type": "object",
-      "properties": {
-        "lastUpdateId": { "type": "number" },
-        "tgBotToken": { "type": "string" },
-        "tgChatId": { "type": "string" }
-      }
-    },
-    "BotMessage": {
-      "title": "BotMessage",
-      "description": "Messages sent or edited by the bot",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "messageId": { "type": "number" },
-        "chatId": { "type": "string" },
-        "text": { "type": "string" },
-        "type": { "type": "string" },
-        "pollId": { "type": "string" },
-        "pollQuestion": { "type": "string" },
-        "timestamp": { "type": "number" },
-        "updatedAt": { "type": "number" }
-      },
-      "required": ["messageId", "chatId", "text", "timestamp"]
+      "required": ["id", "messageId", "question", "options", "createdAt"]
     }
   },
   "firestore": {
-    "polls/{pollId}": {
-      "schema": { "$ref": "ActivePoll" },
-      "description": "Active polls"
+    "v2Polls/{pollId}": {
+      "schema": { "$ref": "V2Poll" },
+      "description": "Active and archived v2 court polls"
     },
-    "deletedPolls/{pollId}": {
-      "schema": { "$ref": "ActivePoll" },
-      "description": "Deleted or archived polls that can be restored"
+    "v2Players/{playerId}": {
+      "schema": { "$ref": "V2Player" },
+      "description": "Central Player Directory records"
     },
-    "botMessages/{messageId}": {
-      "schema": { "$ref": "BotMessage" },
-      "description": "Messages sent or edited by the bot"
+    "v2Settings/{settingId}": {
+      "schema": { "$ref": "V2Settings" },
+      "description": "v2 app settings (stored at v2Settings/app)"
     },
     "rawUpdates/{updateId}": {
       "schema": { "$ref": "RawUpdate" },
-      "description": "Raw updates from Telegram"
+      "description": "Shared append-only raw Telegram updates (Legacy + v2)"
     },
     "settings/{settingId}": {
-      "schema": { "$ref": "Settings" },
-      "description": "App settings (e.g., telegram)"
+      "schema": { "$ref": "SharedTelegramSettings" },
+      "description": "Shared Telegram bot settings and lastUpdateId offset (settings/telegram)"
+    },
+    "polls/{pollId}": {
+      "schema": { "$ref": "LegacyPoll" },
+      "description": "Legacy-coexistence polls (read/written by Legacy and mirrored by v2 legacyBridge per ADR-0003)"
+    },
+    "deletedPolls/{pollId}": {
+      "schema": { "$ref": "LegacyPoll" },
+      "description": "Legacy-coexistence soft-deleted polls still read/written by Legacy Trash per ADR-0003"
     }
   }
 }
