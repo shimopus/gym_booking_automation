@@ -238,9 +238,9 @@ describe('rosterCalculator domain', () => {
   it('adds Players from other Sessions or Central Player Directory and re-selects if previously unselected', () => {
     let poll = buildBaseStoppedPoll();
 
-    // Other-session voters for Session 0 should include Dana (voted Session 1) and Eve Fallback (voted Fallback 2)
+    // Other-session voters for Session 0 should include Dana (voted Session 1) and exclude Eve Fallback (Fallback-only voter)
     const otherVoters = getOtherSessionVotersForOption(poll, 0);
-    expect(otherVoters.map((p) => p.playerId)).toEqual(['tg_4', 'tg_5']);
+    expect(otherVoters.map((p) => p.playerId)).toEqual(['tg_4']);
 
     // Add Dana to Session 0
     poll = addPlayerToSessionRoster(
