@@ -723,7 +723,7 @@ describe('V2App — Central Player Directory Management Modal (#16)', () => {
 
     render(<V2App adapters={adapters} />);
 
-    // 1. In Manage Players modal: add Alice with @alice_vb + Telegram ID 555 -> promotes manual_alice to tg_555 with zero duplicates
+    // 1. In Manage Players modal: add Alice with @alice_vb + Telegram ID 555 -> prompts ConfirmModal, then promotes manual_alice to tg_555 with zero duplicates
     await user.click(screen.getByRole('button', { name: /players/i }));
     const dialog = screen.getByRole('dialog', { name: /players/i });
 
@@ -731,6 +731,11 @@ describe('V2App — Central Player Directory Management Modal (#16)', () => {
     await user.type(within(dialog).getByLabelText(/new player handle/i), '@ALICE_VB');
     await user.type(within(dialog).getByLabelText(/new player telegram user id/i), '555');
     await user.click(within(dialog).getByRole('button', { name: /add player/i }));
+
+    const mergeConfirm = screen.getByRole('dialog', { name: /merge duplicate players/i });
+    expect(within(mergeConfirm).getByText(/alice guest/i)).toBeInTheDocument();
+    expect(readCurrentPlayers(adapters).find((p) => p.id === 'manual_alice')).toBeDefined();
+    await user.click(within(mergeConfirm).getByRole('button', { name: /merge players/i }));
 
     await waitFor(() => {
       const players = readCurrentPlayers(adapters);
