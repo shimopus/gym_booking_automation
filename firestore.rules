@@ -10,7 +10,8 @@ service cloud.firestore {
     // Check if the user is an allowlisted verified organizer
     function isAdmin() {
       return isAuthenticated()
-        && request.auth.token.email in ["shimopus@gmail.com", "oulmacheva.a@gmail.com"]
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() in ["shimopus@gmail.com", "oulmacheva.a@gmail.com"]
         && request.auth.token.email_verified == true;
     }
 

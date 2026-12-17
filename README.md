@@ -1,18 +1,28 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Volleyball Court Bot
 
-# Run and deploy your app
+Helps authorized Organizers run group volleyball sign-ups in Telegram—from creating court Session polls and finalizing Rosters to publishing Lineups, splitting Court Prices, and tracking payments live.
 
-This contains everything you need to run your app locally.
+## Architecture
+
+- **Client-only SPA:** React, TypeScript, Vite, Tailwind CSS, and Firebase (Google Auth + Cloud Firestore).
+- **Firebase & Telegram config:** Firebase project settings live in `firebase-applet-config.json`. Telegram bot tokens, saved group chats, Organizers, and court defaults are configured in the in-app **Settings** modal (stored in Firestore for allowlisted Google accounts).
+- **Side-by-side coexistence:** Mounts Legacy (`src/`) and New v2 (`src/v2/`) behind a lazy-loaded switcher (`src/shell/AppShell.tsx`). See `docs/spec.md`, `GLOSSARY.md`, and `docs/adr/`.
 
 ## Run Locally
 
-**Prerequisites:**  Node.js
-
+**Prerequisites:** Node.js 20+ (CI runs on Node 24)
 
 1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+   ```bash
+   npm install
+   ```
+2. Start the development server (port `4137` by default):
+   ```bash
+   npm run dev
+   ```
+3. Run verification checks:
+   ```bash
+   npm run lint
+   npm test
+   npm run build
+   ```
