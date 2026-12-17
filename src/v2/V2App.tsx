@@ -16,7 +16,11 @@ import {
 import type { RuntimeAdapters } from './adapters/types';
 import { ActivePollsTab } from './components/ActivePollsTab';
 import { ConfirmModal } from './components/ConfirmModal';
-import { CreatePollTab } from './components/CreatePollTab';
+import {
+  CreatePollTab,
+  createInitialPollDraft,
+  type CreatePollDraftState,
+} from './components/CreatePollTab';
 import { ImportLegacyModal } from './components/ImportLegacyModal';
 import { ManagePlayersModal } from './components/ManagePlayersModal';
 import { PaymentTrackerView } from './components/PaymentTrackerView';
@@ -24,7 +28,7 @@ import { PollDetailModal } from './components/PollDetailModal';
 import { PublishPreviewSection } from './components/PublishPreviewSection';
 import { RosterPreparationView } from './components/RosterPreparationView';
 import { SettingsModal } from './components/SettingsModal';
-import { isAllowlistedUser } from './constants';
+import { DEFAULT_V2_SETTINGS, isAllowlistedUser } from './constants';
 import { projectPollVotes, type PollVoteProjection } from './domain/fcfsReplay';
 import {
   addPaymentSummaryRow,
@@ -118,6 +122,9 @@ function V2Workspace({
   const [telegramSettings, setTelegramSettings] = useState<SharedTelegramSettings | null>(null);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [telegramLoaded, setTelegramLoaded] = useState(false);
+  const [createPollDraft, setCreatePollDraft] = useState<CreatePollDraftState>(() =>
+    createInitialPollDraft(DEFAULT_V2_SETTINGS.defaultPollQuestion),
+  );
 
   const pollsRef = useRef<V2Poll[]>(polls);
   pollsRef.current = polls;
@@ -709,8 +716,13 @@ function V2Workspace({
               settings={effectiveSettings}
               botToken={telegramSettings?.tgBotToken ?? ''}
               adapters={adapters}
+              draft={createPollDraft}
+              onDraftChange={setCreatePollDraft}
               onOpenSettings={() => setShowSettings(true)}
-              onPollCreated={() => setActiveTab('polls')}
+              onPollCreated={() => {
+                setPollView('active');
+                setActiveTab('polls');
+              }}
             />
           )}
         </main>
