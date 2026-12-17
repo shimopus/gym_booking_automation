@@ -340,6 +340,45 @@ describe('paymentTracker hardening (Issue #20)', () => {
       expect(notFoundRetry.status).toBe('message_not_found');
       expect(notFoundRetry.canResend).toBe(true);
     });
+
+    it('returns structured store_error with canRetrySync: true when getTelegramSettings rejects', async () => {
+      const poll = buildFinalizedPoll();
+      const { adapters } = seedAdapters(poll);
+      await seedPublishedTelegramMessage(adapters, poll);
+
+      const failingAdapters = {
+        ...adapters,
+        store: {
+          ...adapters.store,
+          async getTelegramSettings() {
+            throw new Error('Firestore settings unavailable');
+          },
+        },
+      };
+
+      const result = await retryPaymentSummarySync(failingAdapters, poll.id);
+      expect(result.ok).toBe(false);
+      expect(result.status).toBe('store_error');
+      expect(result.canRetrySync).toBe(true);
+      expect(result.poll?.id).toBe(poll.id);
+      expect(result.error).toBe('Firestore settings unavailable');
+
+      const nonErrorAdapters = {
+        ...adapters,
+        store: {
+          ...adapters.store,
+          async getTelegramSettings() {
+            throw 'unexpected';
+          },
+        },
+      };
+
+      const fallbackResult = await retryPaymentSummarySync(nonErrorAdapters, poll.id);
+      expect(fallbackResult.ok).toBe(false);
+      expect(fallbackResult.status).toBe('store_error');
+      expect(fallbackResult.canRetrySync).toBe(true);
+      expect(fallbackResult.error).toBe('Failed to load Telegram settings.');
+    });
   });
 
   describe('reconcile exhaustion in syncPaymentSummaryToTelegram', () => {

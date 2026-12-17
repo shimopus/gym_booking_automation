@@ -1,5 +1,10 @@
 import type { RuntimeAdapters, TelegramErrorCode } from '../adapters/types';
-import type { PaymentSummaryRow, PaymentSummaryState, V2Poll } from '../types';
+import type {
+  PaymentSummaryRow,
+  PaymentSummaryState,
+  SharedTelegramSettings,
+  V2Poll,
+} from '../types';
 import { normalizeHandle, stripLeadingAt } from './formatters';
 import {
   formatPaymentSummaryHtml,
@@ -54,6 +59,10 @@ export interface AddPaymentSummaryRowInput {
 const MAX_TELEGRAM_RECONCILE_PASSES = 5;
 
 let paymentRowCounter = 0;
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message.trim() ? error.message : fallback;
+}
 
 function normalizeAmount(amount: number): number {
   return Number(Math.max(0, amount).toFixed(2));
@@ -267,7 +276,18 @@ async function commitAndSyncPaymentSummary(
     };
   }
 
-  const telegramSettings = await adapters.store.getTelegramSettings();
+  let telegramSettings: SharedTelegramSettings;
+  try {
+    telegramSettings = await adapters.store.getTelegramSettings();
+  } catch (err) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: committed,
+      error: getErrorMessage(err, 'Failed to load Telegram settings.'),
+      canRetrySync: true,
+    };
+  }
   const botToken = telegramSettings.tgBotToken.trim();
   if (!botToken) {
     return {
@@ -620,7 +640,18 @@ export async function resendPaymentSummary(
     };
   }
 
-  const telegramSettings = await adapters.store.getTelegramSettings();
+  let telegramSettings: SharedTelegramSettings;
+  try {
+    telegramSettings = await adapters.store.getTelegramSettings();
+  } catch (err) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: loadedPoll,
+      error: getErrorMessage(err, 'Failed to load Telegram settings.'),
+      canResend: true,
+    };
+  }
   const botToken = telegramSettings.tgBotToken.trim();
   if (!botToken) {
     return {
@@ -756,7 +787,18 @@ export async function retryPaymentSummarySync(
     };
   }
 
-  const telegramSettings = await adapters.store.getTelegramSettings();
+  let telegramSettings: SharedTelegramSettings;
+  try {
+    telegramSettings = await adapters.store.getTelegramSettings();
+  } catch (err) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: loadedPoll,
+      error: getErrorMessage(err, 'Failed to load Telegram settings.'),
+      canRetrySync: true,
+    };
+  }
   const botToken = telegramSettings.tgBotToken.trim();
   if (!botToken) {
     return {
