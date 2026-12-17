@@ -237,6 +237,7 @@ export interface LegacySentSummary {
 export interface LegacyPoll {
   id: string;
   messageId: number;
+  chatId?: string;
   question: string;
   options: LegacyPollOption[];
   createdAt: number;

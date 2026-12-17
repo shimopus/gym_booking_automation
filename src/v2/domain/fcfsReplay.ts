@@ -1,10 +1,15 @@
 import type {
+  Player,
   PollOption,
   RosterPlayerEntry,
   TelegramUpdate,
   V2Poll,
 } from '../types';
 import { buildTelegramDisplayName, stripLeadingAt } from './formatters';
+
+export interface ReplayPollOptions {
+  directoryPlayers?: readonly Player[];
+}
 
 export interface ProjectedOptionVoter {
   playerId: string;
@@ -220,8 +225,20 @@ function buildProjectionFromRoster(
 export function replayPollRawUpdates(
   poll: Pick<V2Poll, 'id' | 'options'>,
   rawUpdates: readonly TelegramUpdate[],
+  options?: ReplayPollOptions,
 ): PollVoteProjection {
   const sorted = [...rawUpdates].sort((a, b) => a.update_id - b.update_id);
+
+  let directoryById: Map<string, Player> | undefined;
+  if (options?.directoryPlayers) {
+    directoryById = new Map<string, Player>();
+    for (const player of options.directoryPlayers) {
+      directoryById.set(player.id, player);
+      if (typeof player.telegramUserId === 'number' && Number.isFinite(player.telegramUserId)) {
+        directoryById.set(telegramPlayerId(player.telegramUserId), player);
+      }
+    }
+  }
 
   let isClosedExternally = false;
   const activeVoters = new Map<string, RosterPlayerEntry>();
@@ -246,13 +263,28 @@ export function replayPollRawUpdates(
     if (answer.user && typeof answer.user.id === 'number' && Number.isFinite(answer.user.id)) {
       playerId = telegramPlayerId(answer.user.id);
       telegramUserId = answer.user.id;
-      username = stripLeadingAt(answer.user.username);
-      name = buildTelegramDisplayName(
-        answer.user.first_name,
-        answer.user.last_name,
-        username,
-        answer.user.id,
-      );
+      const directoryPlayer = directoryById?.get(playerId);
+      if (directoryPlayer) {
+        username = stripLeadingAt(directoryPlayer.username);
+        const telegramName = buildTelegramDisplayName(
+          answer.user.first_name,
+          answer.user.last_name,
+          stripLeadingAt(answer.user.username),
+          answer.user.id,
+        );
+        name =
+          directoryPlayer.customName === true && directoryPlayer.name.trim()
+            ? directoryPlayer.name.trim()
+            : telegramName;
+      } else {
+        username = stripLeadingAt(answer.user.username);
+        name = buildTelegramDisplayName(
+          answer.user.first_name,
+          answer.user.last_name,
+          username,
+          answer.user.id,
+        );
+      }
     } else if (
       answer.voter_chat &&
       typeof answer.voter_chat.id === 'number' &&
@@ -339,9 +371,10 @@ export function projectPollFromSnapshot(poll: V2Poll): PollVoteProjection {
 export function projectPollVotes(
   poll: V2Poll,
   rawUpdates: readonly TelegramUpdate[] = [],
+  options?: ReplayPollOptions,
 ): PollVoteProjection {
   if (poll.stage === 'live') {
-    return replayPollRawUpdates(poll, rawUpdates);
+    return replayPollRawUpdates(poll, rawUpdates, options);
   }
   return projectPollFromSnapshot(poll);
 }
@@ -354,12 +387,13 @@ export function buildStoppedPollSnapshot(
   poll: V2Poll,
   rawUpdates: readonly TelegramUpdate[],
   stoppedAt: number = Date.now(),
+  options?: ReplayPollOptions,
 ): V2Poll {
   if (poll.stage === 'finalized') {
     return poll;
   }
 
-  const projection = replayPollRawUpdates(poll, rawUpdates);
+  const projection = replayPollRawUpdates(poll, rawUpdates, options);
   return {
     ...poll,
     stage: 'stopped',

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -46,6 +46,29 @@ interface SessionCourtPriceInputProps {
   onChangePrice: (nextPrice: number | undefined) => void;
 }
 
+const COURT_PRICE_DEBOUNCE_MS = 300;
+
+function formatCourtPriceDraft(price: number | undefined): string {
+  if (price === undefined || !Number.isFinite(price) || price < 0) {
+    return '';
+  }
+  return String(Number(price.toFixed(2)));
+}
+
+function parseCourtPriceDraft(
+  rawValue: string,
+): { valid: true; value: number | undefined } | { valid: false } {
+  const trimmed = rawValue.trim();
+  if (trimmed === '') {
+    return { valid: true, value: undefined };
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return { valid: false };
+  }
+  return { valid: true, value: Number(parsed.toFixed(2)) };
+}
+
 function SessionCourtPriceInput({
   optionIndex,
   sessionText,
@@ -53,41 +76,94 @@ function SessionCourtPriceInput({
   disabled,
   onChangePrice,
 }: SessionCourtPriceInputProps) {
-  const [draft, setDraft] = useState<string>(
-    courtPrice !== undefined ? String(courtPrice) : '',
-  );
+  const [draft, setDraft] = useState<string>(() => formatCourtPriceDraft(courtPrice));
   const isFocusedRef = useRef(false);
+  const revertingRef = useRef(false);
+  const lastCommittedPriceRef = useRef<number | undefined>(courtPrice);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onChangePriceRef = useRef(onChangePrice);
+  onChangePriceRef.current = onChangePrice;
+
+  const clearDebounceTimer = () => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
+    return () => {
+      clearDebounceTimer();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (disabled) {
+      clearDebounceTimer();
+    }
+  }, [disabled]);
+
+  useEffect(() => {
+    lastCommittedPriceRef.current = courtPrice;
     if (isFocusedRef.current) {
       return;
     }
-    setDraft(courtPrice !== undefined ? String(courtPrice) : '');
+    setDraft(formatCourtPriceDraft(courtPrice));
   }, [courtPrice]);
 
-  const handleChange = (rawValue: string) => {
-    setDraft(rawValue);
-    const trimmed = rawValue.trim();
-    if (trimmed === '') {
-      onChangePrice(undefined);
+  const commitPrice = (nextPrice: number | undefined) => {
+    if (nextPrice === lastCommittedPriceRef.current) {
       return;
     }
-    const parsed = Number(trimmed);
-    if (Number.isFinite(parsed) && parsed >= 0) {
-      onChangePrice(parsed);
+    lastCommittedPriceRef.current = nextPrice;
+    onChangePriceRef.current(nextPrice);
+  };
+
+  const handleChange = (rawValue: string) => {
+    revertingRef.current = false;
+    setDraft(rawValue);
+    clearDebounceTimer();
+
+    const parsed = parseCourtPriceDraft(rawValue);
+    if (!parsed.valid) {
+      return;
     }
+
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      commitPrice(parsed.value);
+    }, COURT_PRICE_DEBOUNCE_MS);
   };
 
   const handleBlur = () => {
     isFocusedRef.current = false;
-    const trimmed = draft.trim();
-    if (trimmed === '') {
-      setDraft('');
+    clearDebounceTimer();
+
+    if (revertingRef.current) {
+      revertingRef.current = false;
+      setDraft(formatCourtPriceDraft(lastCommittedPriceRef.current));
       return;
     }
-    const parsed = Number(trimmed);
-    if (!Number.isFinite(parsed) || parsed < 0) {
-      setDraft(courtPrice !== undefined ? String(courtPrice) : '');
+
+    const parsed = parseCourtPriceDraft(draft);
+    if (!parsed.valid) {
+      setDraft(formatCourtPriceDraft(lastCommittedPriceRef.current));
+      return;
+    }
+
+    setDraft(formatCourtPriceDraft(parsed.value));
+    commitPrice(parsed.value);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      event.nativeEvent.stopPropagation();
+      clearDebounceTimer();
+      revertingRef.current = true;
+      setDraft(formatCourtPriceDraft(lastCommittedPriceRef.current));
+      event.currentTarget.blur();
     }
   };
 
@@ -111,9 +187,11 @@ function SessionCourtPriceInput({
           placeholder="0"
           onFocus={() => {
             isFocusedRef.current = true;
+            revertingRef.current = false;
           }}
           onChange={(event) => handleChange(event.target.value)}
           onBlur={handleBlur}
+          onKeyDown={handleKeyDown}
           className="w-24 pl-6 pr-2 py-1 text-xs font-semibold text-neutral-900 bg-white border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 disabled:bg-neutral-100 disabled:text-neutral-400"
         />
       </div>
@@ -441,13 +519,15 @@ export function RosterPreparationView({
                 );
               }}
               onAddExistingPlayer={async (player) => {
-                await runPollUpdate((current) =>
+                setSaveError(null);
+                await onUpdatePoll((current) =>
                   addPlayerToSessionRoster(current, session.optionIndex, player),
                 );
               }}
               onAddManualPlayer={async (input) => {
+                setSaveError(null);
                 const created = await onCreateManualPlayer(input);
-                await runPollUpdate((current) =>
+                await onUpdatePoll((current) =>
                   addPlayerToSessionRoster(current, session.optionIndex, created),
                 );
               }}

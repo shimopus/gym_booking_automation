@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Archive,
   ArchiveRestore,
   Download,
@@ -16,7 +17,11 @@ import {
 import type { RuntimeAdapters } from './adapters/types';
 import { ActivePollsTab } from './components/ActivePollsTab';
 import { ConfirmModal } from './components/ConfirmModal';
-import { CreatePollTab } from './components/CreatePollTab';
+import {
+  CreatePollTab,
+  createInitialPollDraft,
+  type CreatePollDraftState,
+} from './components/CreatePollTab';
 import { ImportLegacyModal } from './components/ImportLegacyModal';
 import { ManagePlayersModal } from './components/ManagePlayersModal';
 import { PaymentTrackerView } from './components/PaymentTrackerView';
@@ -24,7 +29,7 @@ import { PollDetailModal } from './components/PollDetailModal';
 import { PublishPreviewSection } from './components/PublishPreviewSection';
 import { RosterPreparationView } from './components/RosterPreparationView';
 import { SettingsModal } from './components/SettingsModal';
-import { isAllowlistedUser } from './constants';
+import { DEFAULT_V2_SETTINGS, isAllowlistedUser } from './constants';
 import { projectPollVotes, type PollVoteProjection } from './domain/fcfsReplay';
 import {
   addPaymentSummaryRow,
@@ -51,7 +56,10 @@ import {
   unarchivePoll,
 } from './domain/pollArchive';
 import { publishPoll, type PublishPollResult } from './domain/publishPoll';
-import { resolveV2Settings } from './domain/settings';
+import {
+  reconcileSettingsWithPlayerMutation,
+  resolveV2Settings,
+} from './domain/settings';
 import {
   createVoteSyncController,
   snapshotPollAsStopped,
@@ -74,6 +82,8 @@ import type {
 } from './types';
 
 const AUTO_REFRESH_INTERVAL_MS = 30_000;
+const MAX_VOTER_RECONCILE_RETRIES = 5;
+const VOTER_RECONCILE_RETRY_BASE_MS = 1000;
 
 export interface V2AppProps {
   adapters: RuntimeAdapters;
@@ -112,12 +122,16 @@ function V2Workspace({
   const [isConfirmingAction, setIsConfirmingAction] = useState(false);
   const [confirmActionError, setConfirmActionError] = useState<string | null>(null);
   const [unarchivingPollId, setUnarchivingPollId] = useState<string | null>(null);
+  const [unarchiveError, setUnarchiveError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [appSettings, setAppSettings] = useState<V2AppSettings | null>(null);
   const [telegramSettings, setTelegramSettings] = useState<SharedTelegramSettings | null>(null);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [telegramLoaded, setTelegramLoaded] = useState(false);
+  const [createPollDraft, setCreatePollDraft] = useState<CreatePollDraftState>(() =>
+    createInitialPollDraft(DEFAULT_V2_SETTINGS.defaultPollQuestion),
+  );
 
   const pollsRef = useRef<V2Poll[]>(polls);
   pollsRef.current = polls;
@@ -129,6 +143,10 @@ function V2Workspace({
   const seenRawUpdateIdsRef = useRef<Set<number>>(new Set());
   const initializedRawUpdatePollsRef = useRef<Set<string>>(new Set());
   const pendingVoterUpdatesRef = useRef<TelegramUpdate[]>([]);
+  const reconcileRetryTimerRef = useRef<number | null>(null);
+  const reconcileRetryCountRef = useRef(0);
+  const settingsLoadedRef = useRef(false);
+  settingsLoadedRef.current = settingsLoaded;
 
   const enqueueNewVoterUpdates = useCallback((updates: readonly TelegramUpdate[]) => {
     let added = false;
@@ -140,6 +158,11 @@ function V2Workspace({
       added = true;
     }
     if (added && isMountedRef.current) {
+      reconcileRetryCountRef.current = 0;
+      if (reconcileRetryTimerRef.current !== null) {
+        window.clearTimeout(reconcileRetryTimerRef.current);
+        reconcileRetryTimerRef.current = null;
+      }
       setReconcileTick((prev) => prev + 1);
     }
   }, []);
@@ -148,6 +171,7 @@ function V2Workspace({
     () =>
       createVoteSyncController(adapters, {
         onPollAnswerUpdates: enqueueNewVoterUpdates,
+        getDirectoryPlayers: () => playersRef.current,
       }),
     [adapters, enqueueNewVoterUpdates],
   );
@@ -156,6 +180,10 @@ function V2Workspace({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (reconcileRetryTimerRef.current !== null) {
+        window.clearTimeout(reconcileRetryTimerRef.current);
+        reconcileRetryTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -188,6 +216,23 @@ function V2Workspace({
   }, [adapters]);
 
   const effectiveSettings = resolveV2Settings(appSettings);
+  const effectiveSettingsRef = useRef<V2AppSettings>(effectiveSettings);
+  effectiveSettingsRef.current = effectiveSettings;
+
+  const reconcileSettingsAfterPlayerMutation = useCallback(
+    async (upserts: readonly Player[], deleteIds: readonly string[]) => {
+      if (!settingsLoadedRef.current) return;
+      const nextSettings = reconcileSettingsWithPlayerMutation(
+        effectiveSettingsRef.current,
+        upserts,
+        deleteIds,
+      );
+      if (nextSettings) {
+        await adapters.store.saveV2Settings(nextSettings);
+      }
+    },
+    [adapters.store],
+  );
   const areSettingsReady = settingsLoaded && telegramLoaded;
   const hasBotToken = Boolean(telegramSettings?.tgBotToken?.trim());
   const activePolls = useMemo(() => polls.filter((poll) => !poll.archived), [polls]);
@@ -245,10 +290,12 @@ function V2Workspace({
   const projectionsByPollId = useMemo<Record<string, PollVoteProjection>>(() => {
     const map: Record<string, PollVoteProjection> = {};
     for (const poll of polls) {
-      map[poll.id] = projectPollVotes(poll, rawUpdatesByPoll[poll.id] ?? []);
+      map[poll.id] = projectPollVotes(poll, rawUpdatesByPoll[poll.id] ?? [], {
+        directoryPlayers: players,
+      });
     }
     return map;
-  }, [polls, rawUpdatesByPoll]);
+  }, [polls, rawUpdatesByPoll, players]);
 
   // Auto-upsert genuinely NEW Telegram poll voters into the Central Player Directory (`v2Players`)
   // and automatically merge matching manual Player @handles without duplicates.
@@ -276,13 +323,46 @@ function V2Workspace({
     }
 
     reconcilingPlayersRef.current = true;
-    void reconcileTelegramVotersToStore(adapters.store, players, candidates).finally(() => {
-      reconcilingPlayersRef.current = false;
-      if (pendingVoterUpdatesRef.current.length > 0 && isMountedRef.current) {
-        setReconcileTick((prev) => prev + 1);
-      }
-    });
-  }, [adapters.store, players, playersLoaded, reconcileTick]);
+    void reconcileTelegramVotersToStore(adapters.store, players, candidates)
+      .then(async (executedPlan) => {
+        reconcileRetryCountRef.current = 0;
+        if (executedPlan.upserts.length > 0 || executedPlan.deleteIds.length > 0) {
+          await reconcileSettingsAfterPlayerMutation(
+            executedPlan.upserts,
+            executedPlan.deleteIds,
+          );
+        }
+        if (pendingVoterUpdatesRef.current.length > 0 && isMountedRef.current) {
+          setReconcileTick((prev) => prev + 1);
+        }
+      })
+      .catch(() => {
+        pendingVoterUpdatesRef.current = [
+          ...queuedUpdates,
+          ...pendingVoterUpdatesRef.current,
+        ];
+        reconcileRetryCountRef.current += 1;
+        if (
+          isMountedRef.current &&
+          reconcileRetryCountRef.current <= MAX_VOTER_RECONCILE_RETRIES &&
+          reconcileRetryTimerRef.current === null
+        ) {
+          const delayMs = Math.min(
+            10_000,
+            VOTER_RECONCILE_RETRY_BASE_MS * 2 ** (reconcileRetryCountRef.current - 1),
+          );
+          reconcileRetryTimerRef.current = window.setTimeout(() => {
+            reconcileRetryTimerRef.current = null;
+            if (isMountedRef.current) {
+              setReconcileTick((prev) => prev + 1);
+            }
+          }, delayMs);
+        }
+      })
+      .finally(() => {
+        reconcilingPlayersRef.current = false;
+      });
+  }, [adapters.store, players, playersLoaded, reconcileSettingsAfterPlayerMutation, reconcileTick]);
 
   // If a Live poll's rawUpdates already contain an external poll.is_closed event, auto-freeze it.
   useEffect(() => {
@@ -293,7 +373,9 @@ function V2Workspace({
       if (autoClosingPollIdsRef.current.has(poll.id)) continue;
 
       autoClosingPollIdsRef.current.add(poll.id);
-      void snapshotPollAsStopped(adapters, poll).finally(() => {
+      void snapshotPollAsStopped(adapters, poll, {
+        getDirectoryPlayers: () => playersRef.current,
+      }).finally(() => {
         autoClosingPollIdsRef.current.delete(poll.id);
       });
     }
@@ -358,6 +440,7 @@ function V2Workspace({
       return stopAndSnapshotPoll(adapters, poll, {
         syncController,
         knownPolls: pollsRef.current,
+        getDirectoryPlayers: () => playersRef.current,
       });
     },
     [adapters, syncController],
@@ -365,12 +448,17 @@ function V2Workspace({
 
   const handleUpdateStoppedPoll = useCallback(
     async (pollId: string, updater: (current: V2Poll) => V2Poll): Promise<void> => {
-      await adapters.store.updateV2PollTransaction(pollId, (current) => {
+      const updated = await adapters.store.updateV2PollTransaction(pollId, (current) => {
         if (!current || current.archived || current.stage !== 'stopped') {
           return null;
         }
         return updater(current);
       });
+      if (!updated) {
+        throw new Error(
+          'Poll can no longer be edited (it may have been finalized, archived, or deleted).',
+        );
+      }
     },
     [adapters.store],
   );
@@ -383,10 +471,11 @@ function V2Workspace({
           upsert: result.player,
           deleteIds: result.deleteIds,
         });
+        await reconcileSettingsAfterPlayerMutation([result.player], result.deleteIds);
       }
       return result.player;
     },
-    [adapters.store],
+    [adapters.store, reconcileSettingsAfterPlayerMutation],
   );
 
   const handleCreateDirectoryPlayer = useCallback(
@@ -397,17 +486,19 @@ function V2Workspace({
           upsert: result.player,
           deleteIds: result.deleteIds,
         });
+        await reconcileSettingsAfterPlayerMutation([result.player], result.deleteIds);
       }
       return result;
     },
-    [adapters.store],
+    [adapters.store, reconcileSettingsAfterPlayerMutation],
   );
 
   const handleApplyPlayerMutation = useCallback(
     async (plan: PlayerDirectoryMutationPlan): Promise<void> => {
       await applyPlayerMutationPlan(adapters.store, plan);
+      await reconcileSettingsAfterPlayerMutation([plan.upsert], plan.deleteIds);
     },
-    [adapters.store],
+    [adapters.store, reconcileSettingsAfterPlayerMutation],
   );
 
   const handleDeleteDirectoryPlayer = useCallback(
@@ -434,6 +525,7 @@ function V2Workspace({
 
   const openConfirmAction = (kind: PendingArchiveAction['kind'], poll: V2Poll) => {
     setConfirmActionError(null);
+    setUnarchiveError(null);
     setPendingAction({ kind, poll });
   };
 
@@ -447,6 +539,7 @@ function V2Workspace({
         const result = await archivePoll(adapters, pendingAction.poll, {
           syncController,
           knownPolls: pollsRef.current,
+          getDirectoryPlayers: () => playersRef.current,
         });
         if (!result.ok) {
           setConfirmActionError(result.error);
@@ -475,11 +568,24 @@ function V2Workspace({
   };
 
   const handleUnarchivePoll = async (poll: V2Poll) => {
+    setUnarchiveError(null);
     setUnarchivingPollId(poll.id);
     try {
       const result = await unarchivePoll(adapters, poll.id);
-      if (result.ok && selectedPollId === poll.id) {
+      if (!result.ok) {
+        if (isMountedRef.current) {
+          setUnarchiveError(result.error);
+        }
+        return;
+      }
+      if (selectedPollId === poll.id) {
         setSelectedPollId(null);
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        setUnarchiveError(
+          err instanceof Error ? err.message : 'Failed to return poll to Active Polls.',
+        );
       }
     } finally {
       if (isMountedRef.current) {
@@ -504,9 +610,17 @@ function V2Workspace({
   };
 
   const handleSaveSettings = async (nextSettings: V2AppSettings, nextBotToken: string) => {
+    const trimmedActiveChatId = nextSettings.activeChatId.trim();
+    const hasExistingLegacyChatId = Boolean(telegramSettings?.tgChatId?.trim());
+    const telegramPatch: Partial<SharedTelegramSettings> = {
+      tgBotToken: nextBotToken,
+      ...(trimmedActiveChatId && !hasExistingLegacyChatId
+        ? { tgChatId: trimmedActiveChatId }
+        : {}),
+    };
     await Promise.all([
       adapters.store.saveV2Settings(nextSettings),
-      adapters.store.saveTelegramSettings({ tgBotToken: nextBotToken }),
+      adapters.store.saveTelegramSettings(telegramPatch),
     ]);
   };
 
@@ -567,6 +681,7 @@ function V2Workspace({
               onClick={() => {
                 setActiveTab('polls');
                 setPollView('active');
+                setUnarchiveError(null);
               }}
               className={`flex-1 py-4 text-sm font-bold transition-all border-b-2 flex items-center justify-center gap-2 ${
                 activeTab === 'polls'
@@ -585,7 +700,10 @@ function V2Workspace({
 
             <button
               type="button"
-              onClick={() => setActiveTab('create')}
+              onClick={() => {
+                setActiveTab('create');
+                setUnarchiveError(null);
+              }}
               className={`flex-1 py-4 text-sm font-bold transition-all border-b-2 flex items-center justify-center gap-2 ${
                 activeTab === 'create'
                   ? 'border-indigo-600 text-indigo-600 bg-white'
@@ -598,16 +716,35 @@ function V2Workspace({
           </div>
 
           {activeTab === 'polls' ? (
-            <ActivePollsTab
-              polls={displayedPolls}
-              projectionsByPollId={projectionsByPollId}
-              isRefreshing={isRefreshing}
-              hasBotToken={hasBotToken}
-              syncError={pollView === 'active' ? syncError : null}
-              onRefresh={() => {
-                void handleRefreshPolls();
-              }}
-              onSelectPoll={(poll) => setSelectedPollId(poll.id)}
+            <>
+              {pollView === 'archived' && unarchiveError && (
+                <div className="px-6 pt-4">
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700 flex items-start gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                    <div>
+                      <p className="font-semibold">Unable to return poll to Active Polls</p>
+                      <p className="mt-0.5 text-red-600">{unarchiveError}</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <ActivePollsTab
+                polls={displayedPolls}
+                projectionsByPollId={projectionsByPollId}
+                isRefreshing={isRefreshing}
+                hasBotToken={hasBotToken}
+                syncError={pollView === 'active' ? syncError : null}
+                onRefresh={() => {
+                  void handleRefreshPolls();
+                }}
+                onSelectPoll={(poll) => {
+                  setUnarchiveError(null);
+                  setSelectedPollId(poll.id);
+                }}
               title={pollView === 'active' ? 'Active Polls' : 'Archived Polls'}
               emptyTitle={pollView === 'active' ? 'No active polls yet.' : 'No archived polls.'}
               emptyDescription={
@@ -636,7 +773,10 @@ function V2Workspace({
                   <button
                     type="button"
                     aria-pressed={pollView === 'active'}
-                    onClick={() => setPollView('active')}
+                    onClick={() => {
+                      setPollView('active');
+                      setUnarchiveError(null);
+                    }}
                     className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
                       pollView === 'active'
                         ? 'bg-indigo-50 text-indigo-700'
@@ -648,7 +788,10 @@ function V2Workspace({
                   <button
                     type="button"
                     aria-pressed={pollView === 'archived'}
-                    onClick={() => setPollView('archived')}
+                    onClick={() => {
+                      setPollView('archived');
+                      setUnarchiveError(null);
+                    }}
                     className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
                       pollView === 'archived'
                         ? 'bg-indigo-50 text-indigo-700'
@@ -679,14 +822,19 @@ function V2Workspace({
                       title="Return to Active Polls"
                       className="p-1.5 rounded-lg text-neutral-500 hover:text-indigo-600 hover:bg-indigo-50 border border-transparent hover:border-indigo-100 transition-colors disabled:opacity-50"
                     >
-                      <ArchiveRestore className="w-4 h-4" />
+                      {unarchivingPollId === poll.id ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <ArchiveRestore className="w-4 h-4" />
+                      )}
                     </button>
                     <button
                       type="button"
+                      disabled={unarchivingPollId === poll.id}
                       onClick={() => openConfirmAction('delete', poll)}
                       aria-label="Delete Permanently"
                       title="Delete Permanently"
-                      className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 border border-transparent hover:border-red-100 transition-colors"
+                      className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 border border-transparent hover:border-red-100 transition-colors disabled:opacity-50"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -704,13 +852,19 @@ function V2Workspace({
                 )
               }
             />
+            </>
           ) : (
             <CreatePollTab
               settings={effectiveSettings}
               botToken={telegramSettings?.tgBotToken ?? ''}
               adapters={adapters}
+              draft={createPollDraft}
+              onDraftChange={setCreatePollDraft}
               onOpenSettings={() => setShowSettings(true)}
-              onPollCreated={() => setActiveTab('polls')}
+              onPollCreated={() => {
+                setPollView('active');
+                setActiveTab('polls');
+              }}
             />
           )}
         </main>
@@ -723,6 +877,7 @@ function V2Workspace({
           hasBotToken={hasBotToken}
           isRefreshing={isRefreshing}
           syncError={syncError}
+          unarchiveError={unarchiveError}
           onRefresh={() => {
             void handleRefreshPolls();
           }}
@@ -780,13 +935,18 @@ function V2Workspace({
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-xl hover:bg-indigo-100 transition-colors disabled:opacity-50"
                 >
-                  <ArchiveRestore className="w-3.5 h-3.5" />
+                  {unarchivingPollId === selectedPoll.id ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ArchiveRestore className="w-3.5 h-3.5" />
+                  )}
                   Return to Active
                 </button>
                 <button
                   type="button"
+                  disabled={unarchivingPollId === selectedPoll.id}
                   onClick={() => openConfirmAction('delete', selectedPoll)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl hover:bg-red-100 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl hover:bg-red-100 transition-colors disabled:opacity-50"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Delete Permanently

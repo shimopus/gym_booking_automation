@@ -7,6 +7,8 @@ export const DEFAULT_SESSION_START_TIME = '20:00';
 export const DEFAULT_SESSION_DURATION_HOURS = 2;
 export const SESSION_DURATION_OPTIONS = [1, 1.5, 2, 2.5, 3, 3.5, 4] as const;
 export const MAX_POLL_SESSIONS = 10;
+export const TELEGRAM_POLL_QUESTION_MAX_LENGTH = 300;
+export const TELEGRAM_POLL_OPTION_MAX_LENGTH = 100;
 
 export interface SessionFormattingInput {
   date: string;
@@ -186,6 +188,13 @@ export function validateAndBuildPollPayload(
     };
   }
 
+  if (trimmedQuestion.length > TELEGRAM_POLL_QUESTION_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `Poll question must be ${TELEGRAM_POLL_QUESTION_MAX_LENGTH} characters or fewer (currently ${trimmedQuestion.length}).`,
+    };
+  }
+
   if (input.sessions.length === 0) {
     return {
       ok: false,
@@ -210,6 +219,13 @@ export function validateAndBuildPollPayload(
       return {
         ok: false,
         error: `Complete Session ${rowNumber} (date, start time, duration, and court) or remove the row.`,
+      };
+    }
+
+    if (formattedText.length > TELEGRAM_POLL_OPTION_MAX_LENGTH) {
+      return {
+        ok: false,
+        error: `Session ${rowNumber} option text must be ${TELEGRAM_POLL_OPTION_MAX_LENGTH} characters or fewer (currently ${formattedText.length}).`,
       };
     }
 
