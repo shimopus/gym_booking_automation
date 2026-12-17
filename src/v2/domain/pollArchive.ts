@@ -32,8 +32,29 @@ export async function archivePoll(
 ): Promise<ArchivePollResult> {
   const now = options?.now ?? (() => Date.now());
 
-  if (poll.stage === 'live') {
-    const stopResult = await stopAndSnapshotPoll(adapters, poll, {
+  let latest: V2Poll | null;
+  try {
+    latest = await adapters.store.getV2Poll(poll.id);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to load poll from store.',
+    };
+  }
+
+  if (!latest) {
+    return {
+      ok: false,
+      error: 'Poll no longer exists.',
+    };
+  }
+
+  if (latest.archived) {
+    return { ok: true, poll: latest };
+  }
+
+  if (latest.stage === 'live') {
+    const stopResult = await stopAndSnapshotPoll(adapters, latest, {
       syncController: options?.syncController,
       knownPolls: options?.knownPolls,
       now,
@@ -52,6 +73,9 @@ export async function archivePoll(
       }
       if (current.stage === 'live') {
         return null;
+      }
+      if (current.archived) {
+        return current;
       }
       return {
         ...current,
@@ -126,6 +150,30 @@ export async function permanentlyDeleteArchivedPoll(
     return {
       ok: false,
       error: 'Only archived polls can be permanently deleted.',
+    };
+  }
+
+  let latest: V2Poll | null;
+  try {
+    latest = await adapters.store.getV2Poll(poll.id);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to verify poll state before deletion.',
+    };
+  }
+
+  if (!latest) {
+    return {
+      ok: false,
+      error: 'Poll no longer exists.',
+    };
+  }
+
+  if (!latest.archived) {
+    return {
+      ok: false,
+      error: 'This poll was returned to Active Polls and is no longer archived.',
     };
   }
 

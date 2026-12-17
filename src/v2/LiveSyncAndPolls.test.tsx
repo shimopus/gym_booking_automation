@@ -372,8 +372,12 @@ describe('V2App — Live Vote Sync, Active Polls Overview, Live Detail & Stop Po
     const subscriptionsWhileLive = adapters.controls.getProtectedSubscriptionCount();
 
     await user.click(screen.getByTestId('poll-card-poll-manual-stop'));
-    const dialog = screen.getByRole('dialog');
+    const dialog = screen.getByRole('dialog', { name: poll.question });
     await user.click(within(dialog).getByRole('button', { name: /stop poll/i }));
+
+    // Confirm stopping in ConfirmModal
+    const confirmDialog = await screen.findByRole('dialog', { name: 'Stop Poll?' });
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Stop Poll' }));
 
     // Transitions to Stopped and includes the last-second vote
     await waitFor(() => {
