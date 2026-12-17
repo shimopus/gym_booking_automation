@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Archive,
   ArchiveRestore,
   Download,
@@ -112,6 +113,7 @@ function V2Workspace({
   const [isConfirmingAction, setIsConfirmingAction] = useState(false);
   const [confirmActionError, setConfirmActionError] = useState<string | null>(null);
   const [unarchivingPollId, setUnarchivingPollId] = useState<string | null>(null);
+  const [unarchiveError, setUnarchiveError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [appSettings, setAppSettings] = useState<V2AppSettings | null>(null);
@@ -365,12 +367,17 @@ function V2Workspace({
 
   const handleUpdateStoppedPoll = useCallback(
     async (pollId: string, updater: (current: V2Poll) => V2Poll): Promise<void> => {
-      await adapters.store.updateV2PollTransaction(pollId, (current) => {
+      const updated = await adapters.store.updateV2PollTransaction(pollId, (current) => {
         if (!current || current.archived || current.stage !== 'stopped') {
           return null;
         }
         return updater(current);
       });
+      if (!updated) {
+        throw new Error(
+          'Poll can no longer be edited (it may have been finalized, archived, or deleted).',
+        );
+      }
     },
     [adapters.store],
   );
@@ -434,6 +441,7 @@ function V2Workspace({
 
   const openConfirmAction = (kind: PendingArchiveAction['kind'], poll: V2Poll) => {
     setConfirmActionError(null);
+    setUnarchiveError(null);
     setPendingAction({ kind, poll });
   };
 
@@ -475,11 +483,24 @@ function V2Workspace({
   };
 
   const handleUnarchivePoll = async (poll: V2Poll) => {
+    setUnarchiveError(null);
     setUnarchivingPollId(poll.id);
     try {
       const result = await unarchivePoll(adapters, poll.id);
-      if (result.ok && selectedPollId === poll.id) {
+      if (!result.ok) {
+        if (isMountedRef.current) {
+          setUnarchiveError(result.error);
+        }
+        return;
+      }
+      if (selectedPollId === poll.id) {
         setSelectedPollId(null);
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        setUnarchiveError(
+          err instanceof Error ? err.message : 'Failed to return poll to Active Polls.',
+        );
       }
     } finally {
       if (isMountedRef.current) {
@@ -567,6 +588,7 @@ function V2Workspace({
               onClick={() => {
                 setActiveTab('polls');
                 setPollView('active');
+                setUnarchiveError(null);
               }}
               className={`flex-1 py-4 text-sm font-bold transition-all border-b-2 flex items-center justify-center gap-2 ${
                 activeTab === 'polls'
@@ -585,7 +607,10 @@ function V2Workspace({
 
             <button
               type="button"
-              onClick={() => setActiveTab('create')}
+              onClick={() => {
+                setActiveTab('create');
+                setUnarchiveError(null);
+              }}
               className={`flex-1 py-4 text-sm font-bold transition-all border-b-2 flex items-center justify-center gap-2 ${
                 activeTab === 'create'
                   ? 'border-indigo-600 text-indigo-600 bg-white'
@@ -598,16 +623,35 @@ function V2Workspace({
           </div>
 
           {activeTab === 'polls' ? (
-            <ActivePollsTab
-              polls={displayedPolls}
-              projectionsByPollId={projectionsByPollId}
-              isRefreshing={isRefreshing}
-              hasBotToken={hasBotToken}
-              syncError={pollView === 'active' ? syncError : null}
-              onRefresh={() => {
-                void handleRefreshPolls();
-              }}
-              onSelectPoll={(poll) => setSelectedPollId(poll.id)}
+            <>
+              {pollView === 'archived' && unarchiveError && (
+                <div className="px-6 pt-4">
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700 flex items-start gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                    <div>
+                      <p className="font-semibold">Unable to return poll to Active Polls</p>
+                      <p className="mt-0.5 text-red-600">{unarchiveError}</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <ActivePollsTab
+                polls={displayedPolls}
+                projectionsByPollId={projectionsByPollId}
+                isRefreshing={isRefreshing}
+                hasBotToken={hasBotToken}
+                syncError={pollView === 'active' ? syncError : null}
+                onRefresh={() => {
+                  void handleRefreshPolls();
+                }}
+                onSelectPoll={(poll) => {
+                  setUnarchiveError(null);
+                  setSelectedPollId(poll.id);
+                }}
               title={pollView === 'active' ? 'Active Polls' : 'Archived Polls'}
               emptyTitle={pollView === 'active' ? 'No active polls yet.' : 'No archived polls.'}
               emptyDescription={
@@ -636,7 +680,10 @@ function V2Workspace({
                   <button
                     type="button"
                     aria-pressed={pollView === 'active'}
-                    onClick={() => setPollView('active')}
+                    onClick={() => {
+                      setPollView('active');
+                      setUnarchiveError(null);
+                    }}
                     className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
                       pollView === 'active'
                         ? 'bg-indigo-50 text-indigo-700'
@@ -648,7 +695,10 @@ function V2Workspace({
                   <button
                     type="button"
                     aria-pressed={pollView === 'archived'}
-                    onClick={() => setPollView('archived')}
+                    onClick={() => {
+                      setPollView('archived');
+                      setUnarchiveError(null);
+                    }}
                     className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 ${
                       pollView === 'archived'
                         ? 'bg-indigo-50 text-indigo-700'
@@ -679,14 +729,19 @@ function V2Workspace({
                       title="Return to Active Polls"
                       className="p-1.5 rounded-lg text-neutral-500 hover:text-indigo-600 hover:bg-indigo-50 border border-transparent hover:border-indigo-100 transition-colors disabled:opacity-50"
                     >
-                      <ArchiveRestore className="w-4 h-4" />
+                      {unarchivingPollId === poll.id ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <ArchiveRestore className="w-4 h-4" />
+                      )}
                     </button>
                     <button
                       type="button"
+                      disabled={unarchivingPollId === poll.id}
                       onClick={() => openConfirmAction('delete', poll)}
                       aria-label="Delete Permanently"
                       title="Delete Permanently"
-                      className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 border border-transparent hover:border-red-100 transition-colors"
+                      className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 border border-transparent hover:border-red-100 transition-colors disabled:opacity-50"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -704,6 +759,7 @@ function V2Workspace({
                 )
               }
             />
+            </>
           ) : (
             <CreatePollTab
               settings={effectiveSettings}
@@ -723,6 +779,7 @@ function V2Workspace({
           hasBotToken={hasBotToken}
           isRefreshing={isRefreshing}
           syncError={syncError}
+          unarchiveError={unarchiveError}
           onRefresh={() => {
             void handleRefreshPolls();
           }}
@@ -780,13 +837,18 @@ function V2Workspace({
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-xl hover:bg-indigo-100 transition-colors disabled:opacity-50"
                 >
-                  <ArchiveRestore className="w-3.5 h-3.5" />
+                  {unarchivingPollId === selectedPoll.id ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ArchiveRestore className="w-3.5 h-3.5" />
+                  )}
                   Return to Active
                 </button>
                 <button
                   type="button"
+                  disabled={unarchivingPollId === selectedPoll.id}
                   onClick={() => openConfirmAction('delete', selectedPoll)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl hover:bg-red-100 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl hover:bg-red-100 transition-colors disabled:opacity-50"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Delete Permanently

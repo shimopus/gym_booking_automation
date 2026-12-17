@@ -420,7 +420,13 @@ export function getOtherSessionVotersForOption(
   return Object.values(rosterPlayers)
     .filter(
       (entry) =>
-        entry.optionIds.length > 0 && !entry.optionIds.includes(optionIndex),
+        !entry.optionIds.includes(optionIndex) &&
+        entry.optionIds.some(
+          (idx) =>
+            idx !== optionIndex &&
+            Boolean(poll.options[idx]) &&
+            !poll.options[idx].isFallback,
+        ),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
 }

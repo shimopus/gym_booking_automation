@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   AlertCircle,
   Archive,
@@ -20,6 +20,7 @@ import type { StopAndSnapshotPollResult } from '../domain/voteSync';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { PaymentSummaryState, V2Poll } from '../types';
 import { PollStageBadge } from './ActivePollsTab';
+import { ConfirmModal } from './ConfirmModal';
 import { FallbackOptionSection } from './FallbackOptionCard';
 
 export interface PollDetailModalProps {
@@ -28,6 +29,7 @@ export interface PollDetailModalProps {
   hasBotToken: boolean;
   isRefreshing: boolean;
   syncError?: string | null;
+  unarchiveError?: string | null;
   onRefresh: () => void;
   onStopPoll: (poll: V2Poll) => Promise<StopAndSnapshotPollResult>;
   onClose: () => void;
@@ -254,6 +256,7 @@ export function PollDetailModal({
   hasBotToken,
   isRefreshing,
   syncError,
+  unarchiveError,
   onRefresh,
   onStopPoll,
   onClose,
@@ -263,10 +266,16 @@ export function PollDetailModal({
 }: PollDetailModalProps) {
   const [isStopping, setIsStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
+  const [confirmStopOpen, setConfirmStopOpen] = useState(false);
 
-  useEscapeKey(onClose, !isStopping);
+  useEffect(() => {
+    setStopError(null);
+    setConfirmStopOpen(false);
+  }, [poll.id, poll.stage]);
 
-  const handleStopClick = async () => {
+  useEscapeKey(onClose, !isStopping && !confirmStopOpen);
+
+  const handleConfirmStop = async () => {
     setStopError(null);
     setIsStopping(true);
     try {
@@ -278,6 +287,7 @@ export function PollDetailModal({
       setStopError(err instanceof Error ? err.message : 'Failed to stop poll.');
     } finally {
       setIsStopping(false);
+      setConfirmStopOpen(false);
     }
   };
 
@@ -285,80 +295,81 @@ export function PollDetailModal({
   const fallbackOptions = projection.options.filter((option) => option.isFallback);
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={poll.question}
-      className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-      onClick={() => {
-        if (!isStopping) onClose();
-      }}
-    >
+    <>
       <div
-        className="bg-white rounded-3xl shadow-2xl border border-neutral-200 max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden"
-        onClick={(event) => event.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={poll.question}
+        className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+        onClick={() => {
+          if (!isStopping && !confirmStopOpen) onClose();
+        }}
       >
-        <div className="px-6 py-4 border-b border-neutral-200 bg-neutral-50/60 flex items-start justify-between gap-4">
-          <div className="space-y-1.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <PollStageBadge stage={poll.stage} />
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-neutral-400">
-                <CalendarDays className="w-3.5 h-3.5" />
-                Created {new Date(poll.createdAt).toLocaleDateString()}
-              </span>
+        <div
+          className="bg-white rounded-3xl shadow-2xl border border-neutral-200 max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="px-6 py-4 border-b border-neutral-200 bg-neutral-50/60 flex items-start justify-between gap-4">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <PollStageBadge stage={poll.stage} />
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-neutral-400">
+                  <CalendarDays className="w-3.5 h-3.5" />
+                  Created {new Date(poll.createdAt).toLocaleDateString()}
+                </span>
+              </div>
+              <h2 className="text-lg font-bold text-neutral-900 leading-snug">{poll.question}</h2>
             </div>
-            <h2 className="text-lg font-bold text-neutral-900 leading-snug">{poll.question}</h2>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {headerActions}
+
+              {!poll.archived && poll.stage === 'live' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={onRefresh}
+                    disabled={isRefreshing || isStopping || !hasBotToken}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-600 bg-white border border-indigo-200 rounded-xl hover:bg-indigo-50 transition-colors disabled:opacity-50"
+                  >
+                    {isRefreshing ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}
+                    Refresh
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmStopOpen(true);
+                    }}
+                    disabled={isStopping || !hasBotToken}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl hover:bg-red-100 transition-colors disabled:opacity-50"
+                  >
+                    {isStopping ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <OctagonX className="w-3.5 h-3.5" />
+                    )}
+                    {isStopping ? 'Stopping...' : 'Stop Poll'}
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isStopping}
+                aria-label="Close"
+                title="Close"
+                className="p-2 rounded-full text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 transition-colors disabled:opacity-50"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
           </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {headerActions}
-
-            {!poll.archived && poll.stage === 'live' && (
-              <>
-                <button
-                  type="button"
-                  onClick={onRefresh}
-                  disabled={isRefreshing || isStopping || !hasBotToken}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-600 bg-white border border-indigo-200 rounded-xl hover:bg-indigo-50 transition-colors disabled:opacity-50"
-                >
-                  {isRefreshing ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <RefreshCw className="w-3.5 h-3.5" />
-                  )}
-                  Refresh
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleStopClick();
-                  }}
-                  disabled={isStopping || !hasBotToken}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl hover:bg-red-100 transition-colors disabled:opacity-50"
-                >
-                  {isStopping ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <OctagonX className="w-3.5 h-3.5" />
-                  )}
-                  {isStopping ? 'Stopping...' : 'Stop Poll'}
-                </button>
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isStopping}
-              aria-label="Close"
-              title="Close"
-              className="p-2 rounded-full text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 transition-colors disabled:opacity-50"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
 
         <div className="p-6 overflow-y-auto space-y-6">
           {stopError && (
@@ -383,6 +394,19 @@ export function PollDetailModal({
               <div>
                 <p className="font-semibold">Failed to sync Telegram votes</p>
                 <p className="mt-0.5 text-red-600">{syncError}</p>
+              </div>
+            </div>
+          )}
+
+          {poll.archived && unarchiveError && (
+            <div
+              role="alert"
+              className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700 flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+              <div>
+                <p className="font-semibold">Unable to return poll to Active Polls</p>
+                <p className="mt-0.5 text-red-600">{unarchiveError}</p>
               </div>
             </div>
           )}
@@ -500,8 +524,35 @@ export function PollDetailModal({
               {poll.stage === 'finalized' && renderFinalizedContent?.(poll, projection)}
             </>
           )}
+          </div>
         </div>
       </div>
-    </div>
+
+      {confirmStopOpen && !poll.archived && poll.stage === 'live' && (
+        <ConfirmModal
+          title="Stop Poll?"
+          description={
+            <>
+              <p>
+                Stop <strong className="text-neutral-900">{poll.question}</strong> in Telegram?
+              </p>
+              <p className="text-xs text-neutral-500">
+                This will close the poll to new votes in Telegram and freeze the current FCFS voter
+                list onto the Roster so you can prepare Lineups and split Court Prices.
+              </p>
+            </>
+          }
+          confirmLabel={isStopping ? 'Stopping...' : 'Stop Poll'}
+          tone="danger"
+          isConfirming={isStopping}
+          onConfirm={handleConfirmStop}
+          onClose={() => {
+            if (!isStopping) {
+              setConfirmStopOpen(false);
+            }
+          }}
+        />
+      )}
+    </>
   );
 }
