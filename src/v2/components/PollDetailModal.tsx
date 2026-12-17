@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AlertCircle,
   Archive,
@@ -17,7 +17,7 @@ import {
   MISSING_PRICE_WARNING_TEXT,
 } from '../domain/telegramFormatter';
 import type { StopAndSnapshotPollResult } from '../domain/voteSync';
-import { useEscapeKey } from '../hooks/useEscapeKey';
+import { useEscapeKey, useModalDialog } from '../hooks/useEscapeKey';
 import type { PaymentSummaryState, V2Poll } from '../types';
 import { PollStageBadge } from './ActivePollsTab';
 import { ConfirmModal } from './ConfirmModal';
@@ -274,6 +274,7 @@ export function PollDetailModal({
   const [stopError, setStopError] = useState<string | null>(null);
   const [confirmStopOpen, setConfirmStopOpen] = useState(false);
   const isBusy = isStopping || isPublishing;
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setStopError(null);
@@ -281,6 +282,7 @@ export function PollDetailModal({
   }, [poll.id, poll.stage]);
 
   useEscapeKey(onClose, !isBusy && !confirmStopOpen);
+  useModalDialog(dialogRef);
 
   const handleConfirmStop = async () => {
     setStopError(null);
@@ -304,20 +306,21 @@ export function PollDetailModal({
   return (
     <>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={poll.question}
+        tabIndex={-1}
         className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-        onClick={() => {
-          if (!isBusy && !confirmStopOpen) onClose();
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !isBusy && !confirmStopOpen) {
+            onClose();
+          }
         }}
       >
-        <div
-          className="bg-white rounded-3xl shadow-2xl border border-neutral-200 max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden"
-          onClick={(event) => event.stopPropagation()}
-        >
-          <div className="px-6 py-4 border-b border-neutral-200 bg-neutral-50/60 flex items-start justify-between gap-4">
-            <div className="space-y-1.5 min-w-0">
+        <div className="bg-white rounded-3xl shadow-2xl border border-neutral-200 max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+          <div className="px-4 sm:px-6 py-4 border-b border-neutral-200 bg-neutral-50/60 flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4">
+            <div className="space-y-1.5 min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <PollStageBadge stage={poll.stage} />
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-neutral-400">
@@ -325,10 +328,12 @@ export function PollDetailModal({
                   Created {new Date(poll.createdAt).toLocaleDateString()}
                 </span>
               </div>
-              <h2 className="text-lg font-bold text-neutral-900 leading-snug">{poll.question}</h2>
+              <h2 className="text-lg font-bold text-neutral-900 leading-snug break-words">
+                {poll.question}
+              </h2>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center justify-end gap-2 max-w-full">
               {headerActions}
 
               {!poll.archived && poll.stage === 'live' && (

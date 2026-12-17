@@ -347,7 +347,7 @@ export function CreatePollTab({
           </span>
         </div>
 
-        <div className="hidden md:grid grid-cols-[140px_120px_90px_1fr_110px_76px] items-end gap-2 px-3 text-[11px] font-bold text-neutral-500 uppercase tracking-wider">
+        <div className="hidden lg:grid grid-cols-[140px_120px_90px_minmax(140px,1fr)_110px_76px] items-end gap-2 px-3 text-[11px] font-bold text-neutral-500 uppercase tracking-wider">
           <div>Date</div>
           <div>Start Time</div>
           <div>Duration</div>
@@ -367,13 +367,13 @@ export function CreatePollTab({
             return (
               <div
                 key={session.id}
-                className="p-4 md:p-3 bg-neutral-50 rounded-2xl border border-neutral-200 hover:border-neutral-300 transition-colors shadow-xs space-y-2.5"
+                className="p-4 lg:p-3 bg-neutral-50 rounded-2xl border border-neutral-200 hover:border-neutral-300 transition-colors shadow-xs space-y-2.5"
               >
-                <div className="grid grid-cols-1 md:grid-cols-[140px_120px_90px_1fr_110px_76px] gap-3 md:gap-2 items-center">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[140px_120px_90px_minmax(140px,1fr)_110px_76px] gap-3 lg:gap-2 items-center">
                   <div className="flex flex-col">
                     <label
                       htmlFor={`v2-session-date-${session.id}`}
-                      className="text-[10px] font-bold text-neutral-400 md:sr-only mb-1 uppercase tracking-wider"
+                      className="text-[10px] font-bold text-neutral-400 lg:sr-only mb-1 uppercase tracking-wider"
                     >
                       Date for Session {rowNumber}
                     </label>
@@ -391,7 +391,7 @@ export function CreatePollTab({
                   <div className="flex flex-col">
                     <label
                       htmlFor={`v2-session-start-${session.id}`}
-                      className="text-[10px] font-bold text-neutral-400 md:sr-only mb-1 uppercase tracking-wider"
+                      className="text-[10px] font-bold text-neutral-400 lg:sr-only mb-1 uppercase tracking-wider"
                     >
                       Start time for Session {rowNumber}
                     </label>
@@ -409,7 +409,7 @@ export function CreatePollTab({
                   <div className="flex flex-col">
                     <label
                       htmlFor={`v2-session-duration-${session.id}`}
-                      className="text-[10px] font-bold text-neutral-400 md:sr-only mb-1 uppercase tracking-wider"
+                      className="text-[10px] font-bold text-neutral-400 lg:sr-only mb-1 uppercase tracking-wider"
                     >
                       Duration for Session {rowNumber}
                     </label>
@@ -433,7 +433,7 @@ export function CreatePollTab({
                   <div className="flex flex-col">
                     <label
                       htmlFor={`v2-session-court-${session.id}`}
-                      className="text-[10px] font-bold text-neutral-400 md:sr-only mb-1 uppercase tracking-wider"
+                      className="text-[10px] font-bold text-neutral-400 lg:sr-only mb-1 uppercase tracking-wider"
                     >
                       Court for Session {rowNumber}
                     </label>
@@ -460,7 +460,7 @@ export function CreatePollTab({
                   <div className="flex flex-col">
                     <label
                       htmlFor={`v2-session-price-${session.id}`}
-                      className="text-[10px] font-bold text-neutral-400 md:sr-only mb-1 uppercase tracking-wider"
+                      className="text-[10px] font-bold text-neutral-400 lg:sr-only mb-1 uppercase tracking-wider"
                     >
                       Court Price for Session {rowNumber}
                     </label>

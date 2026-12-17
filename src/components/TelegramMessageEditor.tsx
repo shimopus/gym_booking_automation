@@ -635,7 +635,7 @@ export function TelegramMessageEditor({ tgBotToken, tgChatId, activePolls, onMes
               <History className="w-3.5 h-3.5 text-indigo-500" />
               Recent Bot Messages Dropdown
               {allRecentMessages.length > 0 && (
-                <span className="bg-indigo-100 text-indigo-700 text-[10px] font-bold px-1.5 py-0.2 rounded-full">
+                <span className="bg-indigo-100 text-indigo-700 text-[10px] font-bold px-1.5 py-0.5 rounded-full">
                   {allRecentMessages.length}
                 </span>
               )}

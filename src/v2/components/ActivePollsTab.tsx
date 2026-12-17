@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { AlertCircle, CalendarDays, Loader2, RefreshCw, Send } from 'lucide-react';
 import type { PollVoteProjection } from '../domain/fcfsReplay';
 import type { PollStage, V2Poll } from '../types';
@@ -63,13 +63,6 @@ export function ActivePollsTab({
   headerActions,
   renderCardActions,
 }: ActivePollsTabProps) {
-  const handleCardKeyDown = (event: KeyboardEvent<HTMLElement>, poll: V2Poll) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      onSelectPoll(poll);
-    }
-  };
-
   return (
     <section className="flex-1 flex flex-col">
       <div className="px-6 py-4 border-b border-neutral-100 bg-neutral-50/40 flex items-center justify-between flex-wrap gap-3">
@@ -150,84 +143,88 @@ export function ActivePollsTab({
                 <article
                   key={poll.id}
                   data-testid={`poll-card-${poll.id}`}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onSelectPoll(poll)}
-                  onKeyDown={(event) => handleCardKeyDown(event, poll)}
-                  className="bg-white p-4 rounded-2xl border border-neutral-200 shadow-sm relative group cursor-pointer hover:border-indigo-300 hover:shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500/40 flex flex-col justify-between"
+                  onClick={(event) => {
+                    if (event.target === event.currentTarget) {
+                      onSelectPoll(poll);
+                    }
+                  }}
+                  className="bg-white rounded-2xl border border-neutral-200 shadow-sm relative group hover:border-indigo-300 hover:shadow-md transition-all flex flex-col"
                 >
                   {renderCardActions && (
-                    <div
-                      className="absolute top-3 right-3 z-10"
-                      onClick={(event) => event.stopPropagation()}
-                    >
+                    <div className="absolute top-3 right-3 z-10">
                       {renderCardActions(poll)}
                     </div>
                   )}
 
-                  <div>
-                    <div
-                      className={`mb-2.5 flex items-center justify-between gap-2 ${
-                        renderCardActions ? 'pr-16' : ''
-                      }`}
-                    >
-                      <PollStageBadge stage={poll.stage} />
+                  <button
+                    type="button"
+                    onClick={() => onSelectPoll(poll)}
+                    className="w-full h-full flex-1 text-left p-4 rounded-2xl flex flex-col justify-between cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+                  >
+                    <div className="w-full">
+                      <div
+                        className={`mb-2.5 flex items-center justify-between gap-2 ${
+                          renderCardActions ? 'pr-16' : ''
+                        }`}
+                      >
+                        <PollStageBadge stage={poll.stage} />
+                      </div>
+
+                      <p className="text-sm font-bold text-neutral-900 mb-4 pr-8 line-clamp-2 leading-snug">
+                        {poll.question}
+                      </p>
+
+                      <div className="space-y-2.5">
+                        {projectedOptions.map((option) => {
+                          const percentage =
+                            totalUniqueVoters > 0
+                              ? Math.round((option.voterCount / totalUniqueVoters) * 100)
+                              : 0;
+
+                          return (
+                            <div key={option.optionIndex} className="space-y-1">
+                              <div className="flex items-center justify-between gap-2 text-[11px] font-medium">
+                                <span
+                                  className={`truncate ${
+                                    option.isFallback
+                                      ? 'text-neutral-400 italic'
+                                      : 'text-neutral-600'
+                                  }`}
+                                >
+                                  {option.text}
+                                </span>
+                                <span
+                                  className={`font-bold shrink-0 ${
+                                    option.isFallback ? 'text-neutral-400' : 'text-indigo-600'
+                                  }`}
+                                >
+                                  {option.voterCount}
+                                </span>
+                              </div>
+                              <div className="h-1.5 w-full bg-neutral-100 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full transition-all duration-500 rounded-full ${
+                                    option.isFallback ? 'bg-neutral-300' : 'bg-indigo-500'
+                                  }`}
+                                  style={{ width: `${percentage}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
 
-                    <p className="text-sm font-bold text-neutral-900 mb-4 pr-8 line-clamp-2 leading-snug">
-                      {poll.question}
-                    </p>
-
-                    <div className="space-y-2.5">
-                      {projectedOptions.map((option) => {
-                        const percentage =
-                          totalUniqueVoters > 0
-                            ? Math.round((option.voterCount / totalUniqueVoters) * 100)
-                            : 0;
-
-                        return (
-                          <div key={option.optionIndex} className="space-y-1">
-                            <div className="flex items-center justify-between gap-2 text-[11px] font-medium">
-                              <span
-                                className={`truncate ${
-                                  option.isFallback
-                                    ? 'text-neutral-400 italic'
-                                    : 'text-neutral-600'
-                                }`}
-                              >
-                                {option.text}
-                              </span>
-                              <span
-                                className={`font-bold shrink-0 ${
-                                  option.isFallback ? 'text-neutral-400' : 'text-indigo-600'
-                                }`}
-                              >
-                                {option.voterCount}
-                              </span>
-                            </div>
-                            <div className="h-1.5 w-full bg-neutral-100 rounded-full overflow-hidden">
-                              <div
-                                className={`h-full transition-all duration-500 rounded-full ${
-                                  option.isFallback ? 'bg-neutral-300' : 'bg-indigo-500'
-                                }`}
-                                style={{ width: `${percentage}%` }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
+                    <div className="w-full mt-4 pt-3 border-t border-neutral-100 text-[11px] text-neutral-400 flex justify-between items-center">
+                      <span className="inline-flex items-center gap-1">
+                        <CalendarDays className="w-3.5 h-3.5" />
+                        {new Date(poll.createdAt).toLocaleDateString()}
+                      </span>
+                      <span className="font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md">
+                        {totalUniqueVoters} {totalUniqueVoters === 1 ? 'voter' : 'voters'}
+                      </span>
                     </div>
-                  </div>
-
-                  <div className="mt-4 pt-3 border-t border-neutral-100 text-[11px] text-neutral-400 flex justify-between items-center">
-                    <span className="inline-flex items-center gap-1">
-                      <CalendarDays className="w-3.5 h-3.5" />
-                      {new Date(poll.createdAt).toLocaleDateString()}
-                    </span>
-                    <span className="font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md">
-                      {totalUniqueVoters} {totalUniqueVoters === 1 ? 'voter' : 'voters'}
-                    </span>
-                  </div>
+                  </button>
                 </article>
               );
             })}

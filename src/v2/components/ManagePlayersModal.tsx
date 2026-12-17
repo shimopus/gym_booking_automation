@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Check,
   Loader2,
@@ -24,7 +24,7 @@ import {
   isRealTelegramUserId,
   parseTelegramUserIdInput,
 } from '../domain/telegramFormatter';
-import { useEscapeKey } from '../hooks/useEscapeKey';
+import { useEscapeKey, useModalDialog } from '../hooks/useEscapeKey';
 import type { Player } from '../types';
 import { ConfirmModal } from './ConfirmModal';
 
@@ -91,10 +91,12 @@ export function ManagePlayersModal({
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
   const isBusy = isAdding || isSavingEdit || isConfirmingMerge || isConfirmingDelete;
   const hasNestedConfirm = pendingMerge !== null || pendingDelete !== null;
 
   useEscapeKey(onClose, !isBusy && !hasNestedConfirm);
+  useModalDialog(dialogRef);
 
   const filteredPlayers = useMemo(
     () => searchPlayers(players, searchQuery),
@@ -259,6 +261,7 @@ export function ManagePlayersModal({
         event.preventDefault();
         void handleSaveEdit(target);
       } else if (event.key === 'Escape') {
+        event.preventDefault();
         event.stopPropagation();
         event.nativeEvent.stopPropagation();
         cancelEditing();
@@ -330,10 +333,12 @@ export function ManagePlayersModal({
   return (
     <>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="v2-players-title"
-        onClick={(event) => {
+        tabIndex={-1}
+        onMouseDown={(event) => {
           if (event.target === event.currentTarget && !isBusy && !hasNestedConfirm) {
             onClose();
           }
@@ -474,6 +479,9 @@ export function ManagePlayersModal({
                   {filteredPlayers.map((player) => {
                     const isTelegram = isRealTelegramUserId(player.telegramUserId);
                     const isEditing = editingPlayerId === player.id;
+                    const editNameId = `edit-player-name-${player.id}`;
+                    const editHandleId = `edit-player-handle-${player.id}`;
+                    const editTgId = `edit-player-tgid-${player.id}`;
 
                     return (
                       <li
@@ -489,10 +497,14 @@ export function ManagePlayersModal({
                           <div className="space-y-2.5">
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                               <div>
-                                <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                                <label
+                                  htmlFor={editNameId}
+                                  className="block text-[11px] font-semibold text-neutral-600 mb-1"
+                                >
                                   Name
                                 </label>
                                 <input
+                                  id={editNameId}
                                   type="text"
                                   value={editName}
                                   onChange={(event) => {
@@ -506,10 +518,14 @@ export function ManagePlayersModal({
                               </div>
 
                               <div>
-                                <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                                <label
+                                  htmlFor={editHandleId}
+                                  className="block text-[11px] font-semibold text-neutral-600 mb-1"
+                                >
                                   @handle
                                 </label>
                                 <input
+                                  id={editHandleId}
                                   type="text"
                                   value={editHandle}
                                   onChange={(event) => {
@@ -524,7 +540,10 @@ export function ManagePlayersModal({
                               </div>
 
                               <div>
-                                <label className="flex items-center justify-between text-[11px] font-semibold text-neutral-600 mb-1">
+                                <label
+                                  htmlFor={editTgId}
+                                  className="flex items-center justify-between text-[11px] font-semibold text-neutral-600 mb-1"
+                                >
                                   <span>Telegram User ID</span>
                                   {isTelegram && (
                                     <span className="text-[10px] font-medium text-neutral-400">
@@ -533,6 +552,7 @@ export function ManagePlayersModal({
                                   )}
                                 </label>
                                 <input
+                                  id={editTgId}
                                   type="text"
                                   inputMode="numeric"
                                   readOnly={isTelegram}

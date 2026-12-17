@@ -54,7 +54,7 @@ export function ActivePollsTab({
             <RotateCcw className="w-3.5 h-3.5 text-indigo-500" />
             <span>Restore Poll</span>
             {deletedPolls.length > 0 && (
-              <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-1.5 py-0.2 rounded-full">
+              <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-1.5 py-0.5 rounded-full">
                 {deletedPolls.length}
               </span>
             )}
@@ -190,7 +190,7 @@ export function ActivePollsTab({
                 <RotateCcw className="w-3.5 h-3.5" />
                 Restore Removed Poll
                 {deletedPolls.length > 0 && (
-                  <span className="bg-indigo-700 px-1.5 py-0.2 rounded-full text-[10px]">
+                  <span className="bg-indigo-700 px-1.5 py-0.5 rounded-full text-[10px]">
                     {deletedPolls.length}
                   </span>
                 )}
