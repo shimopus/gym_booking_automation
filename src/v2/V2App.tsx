@@ -872,68 +872,47 @@ function V2Workspace({
             aria-label="Main navigation"
             className="flex border-b border-neutral-200 bg-neutral-50/50"
           >
-            <div
+            <button
+              type="button"
               role="tab"
               aria-selected={activeTab === 'polls'}
-              onClick={(event) => {
-                if (event.target === event.currentTarget) {
-                  setActiveTab('polls');
-                  setPollView('active');
-                  setUnarchiveError(null);
-                }
+              onClick={() => {
+                setActiveTab('polls');
+                setPollView('active');
+                setUnarchiveError(null);
               }}
-              className="flex-1 flex"
+              className={`flex-1 py-4 text-sm font-bold transition-all border-b-2 flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${
+                activeTab === 'polls'
+                  ? 'border-indigo-600 text-indigo-600 bg-white'
+                  : 'border-transparent text-neutral-400 hover:text-neutral-600 hover:bg-neutral-50'
+              }`}
             >
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('polls');
-                  setPollView('active');
-                  setUnarchiveError(null);
-                }}
-                className={`w-full py-4 text-sm font-bold transition-all border-b-2 flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${
-                  activeTab === 'polls'
-                    ? 'border-indigo-600 text-indigo-600 bg-white'
-                    : 'border-transparent text-neutral-400 hover:text-neutral-600 hover:bg-neutral-50'
-                }`}
-              >
-                <Send className="w-4 h-4" />
-                Active Polls
-                {activePolls.length > 0 && (
-                  <span className="bg-indigo-100 text-indigo-600 px-2 py-0.5 rounded-full text-[10px]">
-                    {activePolls.length}
-                  </span>
-                )}
-              </button>
-            </div>
+              <Send className="w-4 h-4" />
+              Active Polls
+              {activePolls.length > 0 && (
+                <span className="bg-indigo-100 text-indigo-600 px-2 py-0.5 rounded-full text-[10px]">
+                  {activePolls.length}
+                </span>
+              )}
+            </button>
 
-            <div
+            <button
+              type="button"
               role="tab"
               aria-selected={activeTab === 'create'}
-              onClick={(event) => {
-                if (event.target === event.currentTarget) {
-                  setActiveTab('create');
-                  setUnarchiveError(null);
-                }
+              onClick={() => {
+                setActiveTab('create');
+                setUnarchiveError(null);
               }}
-              className="flex-1 flex"
+              className={`flex-1 py-4 text-sm font-bold transition-all border-b-2 flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${
+                activeTab === 'create'
+                  ? 'border-indigo-600 text-indigo-600 bg-white'
+                  : 'border-transparent text-neutral-400 hover:text-neutral-600 hover:bg-neutral-50'
+              }`}
             >
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('create');
-                  setUnarchiveError(null);
-                }}
-                className={`w-full py-4 text-sm font-bold transition-all border-b-2 flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${
-                  activeTab === 'create'
-                    ? 'border-indigo-600 text-indigo-600 bg-white'
-                    : 'border-transparent text-neutral-400 hover:text-neutral-600 hover:bg-neutral-50'
-                }`}
-              >
-                <Plus className="w-4 h-4" />
-                Create Poll
-              </button>
-            </div>
+              <Plus className="w-4 h-4" />
+              Create Poll
+            </button>
           </div>
 
           {activeTab === 'polls' ? (
