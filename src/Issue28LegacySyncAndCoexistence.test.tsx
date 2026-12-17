@@ -7,6 +7,7 @@ import {
   togglePaymentRowPaid,
   updatePaymentSummaryRow,
 } from './v2/domain/paymentTracker';
+import { buildLegacyCreateStub, mirrorCreatePollToLegacy } from './v2/legacyBridge';
 import type { V2Poll } from './v2/types';
 import { V2App } from './v2/V2App';
 
@@ -176,5 +177,33 @@ describe('Issue #28 Legacy Sync & New<->Legacy Coexistence', () => {
       const tgSettings = await adapters.store.getTelegramSettings();
       expect(tgSettings.tgChatId).toBe('-1002222222222');
     });
+  });
+
+  it('preserves poll.chatId on live LegacyPoll stubs via buildLegacyCreateStub and mirrorCreatePollToLegacy', async () => {
+    const livePoll: V2Poll = {
+      id: 'poll_live_chat',
+      messageId: 123,
+      chatId: '-1002222222222',
+      question: 'Non-default chat poll?',
+      options: [{ text: 'Fri 8PM | VB2', courtPrice: 220, isFallback: false }],
+      createdAt: 1_700_000_000_000,
+      stage: 'live',
+      archived: false,
+    };
+
+    const stub = buildLegacyCreateStub(livePoll);
+    expect(stub.chatId).toBe('-1002222222222');
+
+    const adapters = createInMemoryAdapters();
+    let storedLegacy: any[] = [];
+    const unsub = adapters.store.subscribeLegacyPolls((polls) => {
+      storedLegacy = polls;
+    });
+
+    await mirrorCreatePollToLegacy(adapters.store, livePoll);
+    unsub();
+
+    expect(storedLegacy).toHaveLength(1);
+    expect(storedLegacy[0].chatId).toBe('-1002222222222');
   });
 });
