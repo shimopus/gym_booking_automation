@@ -569,7 +569,7 @@ export function extractTelegramVoterCandidatesFromUpdates(
 
   for (const update of answerUpdates) {
     const answer = update.poll_answer;
-    if (!answer || !isRealTelegramUserId(answer.user.id)) continue;
+    if (!answer || !answer.user || !isRealTelegramUserId(answer.user.id)) continue;
     const username = stripLeadingAt(answer.user.username);
     const name = buildTelegramDisplayName(
       answer.user.first_name,
