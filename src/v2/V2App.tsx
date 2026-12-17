@@ -308,12 +308,14 @@ function V2Workspace({
         setSyncError(null);
       } else if (result.status === 'error') {
         setSyncError(result.error ?? 'Failed to sync Telegram votes.');
+      } else if (result.status === 'skipped_in_flight') {
+        await syncController.waitForIdle?.();
       }
     } catch (err) {
       if (!isMountedRef.current) return;
       setSyncError(err instanceof Error ? err.message : 'Failed to sync Telegram votes.');
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && !syncController.isInFlight()) {
         setIsRefreshing(false);
       }
     }
@@ -719,6 +721,7 @@ function V2Workspace({
           projection={projectionsByPollId[selectedPoll.id]}
           hasBotToken={hasBotToken}
           isRefreshing={isRefreshing}
+          syncError={syncError}
           onRefresh={() => {
             void handleRefreshPolls();
           }}

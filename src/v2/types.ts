@@ -168,9 +168,17 @@ export interface TelegramPollPayload {
   allows_multiple_answers?: boolean;
 }
 
+export interface TelegramVoterChat {
+  id: number;
+  type?: string;
+  title?: string;
+  username?: string;
+}
+
 export interface TelegramPollAnswerPayload {
   poll_id: string;
-  user: TelegramUser;
+  user?: TelegramUser;
+  voter_chat?: TelegramVoterChat;
   option_ids: number[];
 }
 

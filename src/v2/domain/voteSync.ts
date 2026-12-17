@@ -29,10 +29,11 @@ export interface VoteSyncController {
     options?: SyncUpdatesOptions,
   ): Promise<VoteSyncResult>;
   isInFlight(): boolean;
+  waitForIdle?(): Promise<void>;
 }
 
 export type StopAndSnapshotPollResult =
-  | { ok: true; poll: V2Poll }
+  | { ok: true; poll: V2Poll; legacyMirrorError?: string }
   | { ok: false; error: string };
 
 export interface VoteSyncControllerOptions {
@@ -47,10 +48,16 @@ export interface StopAndSnapshotPollOptions {
   now?: () => number;
 }
 
-function isPollAlreadyClosedError(error: TelegramError): boolean {
+function isPollClosedOrDeletedError(error: TelegramError): boolean {
+  if (error.code === 'message_not_found') {
+    return true;
+  }
+  const normalized = error.message.toLowerCase();
   return (
-    error.code === 'bad_request' &&
-    error.message.toLowerCase().includes('poll has already been closed')
+    normalized.includes('poll has already been closed') ||
+    normalized.includes('message not found') ||
+    normalized.includes('message_id_invalid') ||
+    normalized.includes('message to stop not found')
   );
 }
 
@@ -63,7 +70,10 @@ function isPollAlreadyClosedError(error: TelegramError): boolean {
 export async function snapshotPollAsStopped(
   adapters: RuntimeAdapters,
   poll: Pick<V2Poll, 'id'>,
-  options?: { now?: () => number },
+  options?: {
+    now?: () => number;
+    onLegacyMirrorError?: (error: string) => void;
+  },
 ): Promise<V2Poll | null> {
   const now = options?.now ?? (() => Date.now());
   const rawUpdates = await adapters.store.getRawUpdatesForPoll(poll.id);
@@ -79,7 +89,13 @@ export async function snapshotPollAsStopped(
     return null;
   }
 
-  await mirrorStoppedPollToLegacy(adapters.store, stoppedPoll);
+  try {
+    await mirrorStoppedPollToLegacy(adapters.store, stoppedPoll);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Failed to mirror stopped poll to legacy polls.';
+    options?.onLegacyMirrorError?.(message);
+  }
   return stoppedPoll;
 }
 
@@ -90,108 +106,107 @@ async function runPaginatedSync(
   skipAutoClosePollIds?: ReadonlySet<string>,
   onPollAnswerUpdates?: (updates: TelegramUpdate[]) => void,
 ): Promise<VoteSyncResult> {
-  const telegramSettings = await adapters.store.getTelegramSettings();
-  const botToken = telegramSettings.tgBotToken.trim();
-  if (!botToken) {
+  let fetchedCount = 0;
+  const externallyClosedPollIds: string[] = [];
+
+  try {
+    const telegramSettings = await adapters.store.getTelegramSettings();
+    const botToken = telegramSettings.tgBotToken.trim();
+    if (!botToken) {
+      return {
+        status: 'no_bot_token',
+        fetchedCount: 0,
+        externallyClosedPollIds: [],
+      };
+    }
+
+    let currentLastUpdateId = telegramSettings.lastUpdateId ?? 0;
+    const externallyClosedCandidateIds = new Set<string>();
+
+    const knownPollIds = new Set(knownPolls.map((poll) => poll.id));
+    const knownLivePollsById = new Map<string, V2Poll>();
+    for (const poll of knownPolls) {
+      if (poll.stage === 'live') {
+        knownLivePollsById.set(poll.id, poll);
+      }
+    }
+
+    for (let page = 0; page < MAX_PAGES_PER_SYNC; page += 1) {
+      const offset = currentLastUpdateId > 0 ? currentLastUpdateId + 1 : 0;
+      const response = await adapters.telegram.getUpdates({
+        botToken,
+        offset,
+        limit: GET_UPDATES_PAGE_LIMIT,
+        allowedUpdates: ALLOWED_UPDATES,
+      });
+
+      if (!response.ok) {
+        return {
+          status: 'error',
+          fetchedCount,
+          externallyClosedPollIds: [],
+          error: response.error.message,
+        };
+      }
+
+      const batch: TelegramUpdate[] = response.data;
+      if (batch.length === 0) {
+        break;
+      }
+
+      // Persist rawUpdates BEFORE advancing lastUpdateId so failed writes never lose updates.
+      await adapters.store.saveRawUpdates(batch);
+
+      const pageMaxUpdateId = Math.max(...batch.map((update) => update.update_id));
+      currentLastUpdateId = await adapters.store.advanceLastUpdateId(pageMaxUpdateId);
+      fetchedCount += batch.length;
+
+      // Only react to updates belonging to known polls in v2Polls; ignore unknown external polls.
+      const pagePollAnswers: TelegramUpdate[] = [];
+      for (const update of batch) {
+        if (update.poll_answer && knownPollIds.has(update.poll_answer.poll_id)) {
+          pagePollAnswers.push(update);
+        }
+        if (
+          update.poll?.is_closed &&
+          knownLivePollsById.has(update.poll.id) &&
+          !skipAutoClosePollIds?.has(update.poll.id)
+        ) {
+          externallyClosedCandidateIds.add(update.poll.id);
+        }
+      }
+
+      if (pagePollAnswers.length > 0 && onPollAnswerUpdates) {
+        onPollAnswerUpdates(pagePollAnswers);
+      }
+
+      if (batch.length < GET_UPDATES_PAGE_LIMIT) {
+        break;
+      }
+    }
+
+    for (const pollId of externallyClosedCandidateIds) {
+      const targetPoll = knownLivePollsById.get(pollId);
+      if (!targetPoll) continue;
+      const stopped = await snapshotPollAsStopped(adapters, targetPoll, { now });
+      if (stopped) {
+        externallyClosedPollIds.push(pollId);
+      }
+    }
+
     return {
-      status: 'no_bot_token',
-      fetchedCount: 0,
-      externallyClosedPollIds: [],
+      status: 'synced',
+      fetchedCount,
+      externallyClosedPollIds,
+    };
+  } catch (err) {
+    return {
+      status: 'error',
+      fetchedCount,
+      externallyClosedPollIds,
+      error: err instanceof Error ? err.message : 'Failed to sync Telegram votes.',
     };
   }
-
-  let currentLastUpdateId = telegramSettings.lastUpdateId ?? 0;
-  let fetchedCount = 0;
-  const externallyClosedCandidateIds = new Set<string>();
-
-  const knownPollIds = new Set(knownPolls.map((poll) => poll.id));
-  const knownLivePollsById = new Map<string, V2Poll>();
-  for (const poll of knownPolls) {
-    if (poll.stage === 'live') {
-      knownLivePollsById.set(poll.id, poll);
-    }
-  }
-
-  for (let page = 0; page < MAX_PAGES_PER_SYNC; page += 1) {
-    const offset = currentLastUpdateId > 0 ? currentLastUpdateId + 1 : 0;
-    const response = await adapters.telegram.getUpdates({
-      botToken,
-      offset,
-      limit: GET_UPDATES_PAGE_LIMIT,
-      allowedUpdates: ALLOWED_UPDATES,
-    });
-
-    if (!response.ok) {
-      return {
-        status: 'error',
-        fetchedCount,
-        externallyClosedPollIds: [],
-        error: response.error.message,
-      };
-    }
-
-    const batch: TelegramUpdate[] = response.data;
-    if (batch.length === 0) {
-      break;
-    }
-
-    // Persist rawUpdates BEFORE advancing lastUpdateId so failed writes never lose updates.
-    try {
-      await adapters.store.saveRawUpdates(batch);
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to persist Telegram rawUpdates.';
-      return {
-        status: 'error',
-        fetchedCount,
-        externallyClosedPollIds: [],
-        error: message,
-      };
-    }
-
-    const pageMaxUpdateId = Math.max(...batch.map((update) => update.update_id));
-    currentLastUpdateId = await adapters.store.advanceLastUpdateId(pageMaxUpdateId);
-    fetchedCount += batch.length;
-
-    // Only react to updates belonging to known polls in v2Polls; ignore unknown external polls.
-    const pagePollAnswers: TelegramUpdate[] = [];
-    for (const update of batch) {
-      if (update.poll_answer && knownPollIds.has(update.poll_answer.poll_id)) {
-        pagePollAnswers.push(update);
-      }
-      if (
-        update.poll?.is_closed &&
-        knownLivePollsById.has(update.poll.id) &&
-        !skipAutoClosePollIds?.has(update.poll.id)
-      ) {
-        externallyClosedCandidateIds.add(update.poll.id);
-      }
-    }
-
-    if (pagePollAnswers.length > 0 && onPollAnswerUpdates) {
-      onPollAnswerUpdates(pagePollAnswers);
-    }
-
-    if (batch.length < GET_UPDATES_PAGE_LIMIT) {
-      break;
-    }
-  }
-
-  const externallyClosedPollIds: string[] = [];
-  for (const pollId of externallyClosedCandidateIds) {
-    const targetPoll = knownLivePollsById.get(pollId);
-    if (!targetPoll) continue;
-    const stopped = await snapshotPollAsStopped(adapters, targetPoll, { now });
-    if (stopped) {
-      externallyClosedPollIds.push(pollId);
-    }
-  }
-
-  return {
-    status: 'synced',
-    fetchedCount,
-    externallyClosedPollIds,
-  };
 }
 
 /**
@@ -206,6 +221,12 @@ export function createVoteSyncController(
   const onPollAnswerUpdates = options?.onPollAnswerUpdates;
   let inFlightPromise: Promise<VoteSyncResult> | null = null;
 
+  const waitForIdle = async (): Promise<void> => {
+    while (inFlightPromise) {
+      await inFlightPromise.catch(() => undefined);
+    }
+  };
+
   const syncUpdates = async (
     knownPolls: readonly V2Poll[],
     syncOptions?: SyncUpdatesOptions,
@@ -218,7 +239,9 @@ export function createVoteSyncController(
           externallyClosedPollIds: [],
         };
       }
-      await inFlightPromise.catch(() => undefined);
+      while (inFlightPromise) {
+        await inFlightPromise.catch(() => undefined);
+      }
     }
 
     const promise = runPaginatedSync(
@@ -242,6 +265,7 @@ export function createVoteSyncController(
   return {
     syncUpdates,
     isInFlight: () => inFlightPromise !== null,
+    waitForIdle,
   };
 }
 
@@ -261,57 +285,74 @@ export async function stopAndSnapshotPoll(
     return { ok: true, poll };
   }
 
-  const telegramSettings = await adapters.store.getTelegramSettings();
-  const botToken = telegramSettings.tgBotToken.trim();
-  if (!botToken) {
+  try {
+    const telegramSettings = await adapters.store.getTelegramSettings();
+    const botToken = telegramSettings.tgBotToken.trim();
+    if (!botToken) {
+      return {
+        ok: false,
+        error: 'Telegram Bot Token is not configured in Settings.',
+      };
+    }
+
+    const stopResponse = await adapters.telegram.stopPoll({
+      botToken,
+      chatId: poll.chatId,
+      messageId: poll.messageId,
+    });
+
+    if (!stopResponse.ok && !isPollClosedOrDeletedError(stopResponse.error)) {
+      return {
+        ok: false,
+        error: stopResponse.error.message,
+      };
+    }
+
+    const controller = options?.syncController ?? createVoteSyncController(adapters, options);
+    const knownPolls = options?.knownPolls ?? [poll];
+
+    const finalSync = await controller.syncUpdates(knownPolls, {
+      waitForInFlight: true,
+      skipAutoClosePollIds: new Set([poll.id]),
+    });
+
+    if (finalSync.status === 'error') {
+      return {
+        ok: false,
+        error: finalSync.error ?? 'Failed to sync final votes after stopping poll.',
+      };
+    }
+
+    let legacyMirrorError: string | undefined;
+    const stoppedPoll = await snapshotPollAsStopped(adapters, poll, {
+      now: options?.now,
+      onLegacyMirrorError: (message) => {
+        legacyMirrorError = message;
+      },
+    });
+    if (stoppedPoll) {
+      return {
+        ok: true,
+        poll: stoppedPoll,
+        ...(legacyMirrorError ? { legacyMirrorError } : {}),
+      };
+    }
+
+    // Poll was already stopped concurrently by another tab; return latest snapshot via read-only tx.
+    let latestPoll: V2Poll | null = null;
+    await adapters.store.updateV2PollTransaction(poll.id, (current) => {
+      latestPoll = current;
+      return null;
+    });
+
+    return {
+      ok: true,
+      poll: latestPoll ?? { ...poll, stage: 'stopped' },
+    };
+  } catch (err) {
     return {
       ok: false,
-      error: 'Telegram Bot Token is not configured in Settings.',
+      error: err instanceof Error ? err.message : 'Failed to stop poll.',
     };
   }
-
-  const stopResponse = await adapters.telegram.stopPoll({
-    botToken,
-    chatId: poll.chatId,
-    messageId: poll.messageId,
-  });
-
-  if (!stopResponse.ok && !isPollAlreadyClosedError(stopResponse.error)) {
-    return {
-      ok: false,
-      error: stopResponse.error.message,
-    };
-  }
-
-  const controller = options?.syncController ?? createVoteSyncController(adapters, options);
-  const knownPolls = options?.knownPolls ?? [poll];
-
-  const finalSync = await controller.syncUpdates(knownPolls, {
-    waitForInFlight: true,
-    skipAutoClosePollIds: new Set([poll.id]),
-  });
-
-  if (finalSync.status === 'error') {
-    return {
-      ok: false,
-      error: finalSync.error ?? 'Failed to sync final votes after stopping poll.',
-    };
-  }
-
-  const stoppedPoll = await snapshotPollAsStopped(adapters, poll, { now: options?.now });
-  if (stoppedPoll) {
-    return { ok: true, poll: stoppedPoll };
-  }
-
-  // Poll was already stopped concurrently by another tab; return latest snapshot via read-only tx.
-  let latestPoll: V2Poll | null = null;
-  await adapters.store.updateV2PollTransaction(poll.id, (current) => {
-    latestPoll = current;
-    return null;
-  });
-
-  return {
-    ok: true,
-    poll: latestPoll ?? { ...poll, stage: 'stopped' },
-  };
 }
