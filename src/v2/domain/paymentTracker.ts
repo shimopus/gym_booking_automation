@@ -1,10 +1,11 @@
 import type { RuntimeAdapters, TelegramErrorCode } from '../adapters/types';
 import type { PaymentSummaryRow, PaymentSummaryState, V2Poll } from '../types';
-import { stripLeadingAt } from './formatters';
+import { normalizeHandle, stripLeadingAt } from './formatters';
 import {
   formatPaymentSummaryHtml,
   INVALID_TELEGRAM_USER_ID_MESSAGE,
   isRealTelegramUserId,
+  TELEGRAM_MESSAGE_MAX_LENGTH,
 } from './telegramFormatter';
 
 export type PaymentTrackerSyncStatus =
@@ -22,6 +23,7 @@ export interface PaymentTrackerResult {
   error?: string;
   telegramErrorCode?: TelegramErrorCode;
   canResend?: boolean;
+  canRetrySync?: boolean;
 }
 
 export interface PaymentTrackerMutationOptions {
@@ -77,6 +79,7 @@ function createUniquePaymentRowId(
 
 type PaymentSummaryTransform = (
   current: PaymentSummaryState,
+  reject: (reason: string) => null,
 ) => PaymentSummaryState | null;
 
 /**
@@ -163,13 +166,17 @@ async function syncPaymentSummaryToTelegram(
       poll: latestPoll ?? currentPoll,
       error: `Telegram update failed: ${editResult.error.message}`,
       telegramErrorCode: editResult.error.code,
+      canRetrySync: true,
     };
   }
 
   return {
-    ok: true,
-    status: 'synced',
+    ok: false,
+    status: 'telegram_error',
     poll: currentPoll,
+    error:
+      'Payment Summary kept changing during Telegram sync; the latest saved update has not synced to Telegram yet.',
+    canRetrySync: true,
   };
 }
 
@@ -205,13 +212,26 @@ async function commitAndSyncPaymentSummary(
         return null;
       }
 
-      const nextSummary = transform(current.paymentSummary);
+      const reject = (reason: string): null => {
+        failureReason = reason;
+        return null;
+      };
+      const nextSummary = transform(current.paymentSummary, reject);
       if (!nextSummary) {
         return null;
       }
 
-      didChange = true;
       const renderedText = formatPaymentSummaryHtml(nextSummary);
+      if (!renderedText.trim()) {
+        failureReason = 'Payment Summary cannot be empty.';
+        return null;
+      }
+      if (renderedText.length > TELEGRAM_MESSAGE_MAX_LENGTH) {
+        failureReason = `Payment Summary exceeds Telegram's ${TELEGRAM_MESSAGE_MAX_LENGTH}-character limit (${renderedText.length} characters).`;
+        return null;
+      }
+
+      didChange = true;
       return {
         ...current,
         paymentSummary: {
@@ -256,6 +276,7 @@ async function commitAndSyncPaymentSummary(
       poll: committed,
       error:
         'Telegram Bot Token is missing in Settings. Changes were saved, but Telegram was not updated.',
+      canRetrySync: true,
     };
   }
 
@@ -419,9 +440,13 @@ export async function updatePaymentSummaryRow(
         paid: target.paid,
       };
 
+      const nextRows = summary.rows
+        .map((row) => (row.id === rowId ? updatedRow : row))
+        .sort((a, b) => a.name.localeCompare(b.name));
+
       return {
         ...summary,
-        rows: summary.rows.map((row) => (row.id === rowId ? updatedRow : row)),
+        rows: nextRows,
       };
     },
     options,
@@ -449,7 +474,9 @@ export async function addPaymentSummaryRow(
   }
 
   const now = options?.now ?? (() => Date.now());
+  const inputPlayerId = input.playerId?.trim() || undefined;
   const cleanedUsername = stripLeadingAt(input.username);
+  const normalizedHandle = cleanedUsername ? normalizeHandle(cleanedUsername) : '';
   const realTelegramUserId = isRealTelegramUserId(input.telegramUserId)
     ? input.telegramUserId
     : undefined;
@@ -461,11 +488,39 @@ export async function addPaymentSummaryRow(
   return commitAndSyncPaymentSummary(
     adapters,
     pollId,
-    (summary) => {
-      const rowId = createUniquePaymentRowId(summary.rows, input.playerId, now());
+    (summary, reject) => {
+      for (const existing of summary.rows) {
+        if (
+          inputPlayerId &&
+          (existing.playerId === inputPlayerId || existing.id === inputPlayerId)
+        ) {
+          return reject(`${existing.name} is already in this Payment Summary.`);
+        }
+        if (
+          realTelegramUserId !== undefined &&
+          isRealTelegramUserId(existing.telegramUserId) &&
+          existing.telegramUserId === realTelegramUserId
+        ) {
+          return reject(
+            `Telegram User ID ${realTelegramUserId} is already billed under ${existing.name} in this Payment Summary.`,
+          );
+        }
+        if (
+          normalizedHandle &&
+          existing.username &&
+          normalizeHandle(existing.username) === normalizedHandle
+        ) {
+          const displayHandle = stripLeadingAt(existing.username) ?? normalizedHandle;
+          return reject(
+            `@${displayHandle} is already billed under ${existing.name} in this Payment Summary.`,
+          );
+        }
+      }
+
+      const rowId = createUniquePaymentRowId(summary.rows, inputPlayerId, now());
       const newRow: PaymentSummaryRow = {
         id: rowId,
-        ...(input.playerId ? { playerId: input.playerId } : {}),
+        ...(inputPlayerId ? { playerId: inputPlayerId } : {}),
         ...(realTelegramUserId !== undefined
           ? { telegramUserId: realTelegramUserId }
           : {}),
@@ -652,4 +707,67 @@ export async function resendPaymentSummary(
     status: 'synced',
     poll: committed,
   };
+}
+
+/**
+ * Reloads the latest committed `v2Polls` Payment Summary and pushes it to Telegram
+ * without mutating store state. Used to recover from missing bot tokens or transient
+ * Telegram API failures after a Firestore commit has already succeeded.
+ */
+export async function retryPaymentSummarySync(
+  adapters: RuntimeAdapters,
+  pollId: string,
+): Promise<PaymentTrackerResult> {
+  let loadedPoll: V2Poll | null = null;
+  try {
+    loadedPoll = await adapters.store.getV2Poll(pollId);
+  } catch (err) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: null,
+      error: err instanceof Error ? err.message : 'Failed to load Payment Summary.',
+    };
+  }
+
+  if (!loadedPoll) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: null,
+      error: 'Poll not found.',
+    };
+  }
+  if (loadedPoll.archived) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: loadedPoll,
+      error:
+        'Archived polls are read-only. Return the poll to Active Polls to sync payments.',
+    };
+  }
+  if (loadedPoll.stage !== 'finalized' || !loadedPoll.paymentSummary) {
+    return {
+      ok: false,
+      status: 'store_error',
+      poll: loadedPoll,
+      error: 'This poll does not have an active Payment Summary.',
+    };
+  }
+
+  const telegramSettings = await adapters.store.getTelegramSettings();
+  const botToken = telegramSettings.tgBotToken.trim();
+  if (!botToken) {
+    return {
+      ok: false,
+      status: 'missing_bot_token',
+      poll: loadedPoll,
+      error:
+        'Telegram Bot Token is missing in Settings. Changes were saved, but Telegram was not updated.',
+      canRetrySync: true,
+    };
+  }
+
+  return syncPaymentSummaryToTelegram(adapters, botToken, loadedPoll);
 }
