@@ -1,0 +1,8 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public Firebase web client config (restricted by HTTP referrers and API targets in GCP)"
+paths = [
+  '''^firebase-applet-config\.json$''',
+]
