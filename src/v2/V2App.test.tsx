@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryAdapters } from './adapters/inMemoryAdapters';
+import { ALLOWLISTED_EMAILS } from './constants';
 import { V2App } from './V2App';
 
 describe('V2App — Auth Gate & Workspace Shell', () => {
@@ -44,7 +45,7 @@ describe('V2App — Auth Gate & Workspace Shell', () => {
     const adapters = createInMemoryAdapters({
       user: {
         uid: 'uid-unverified',
-        email: 'shimopus@gmail.com',
+        email: ALLOWLISTED_EMAILS[0],
         emailVerified: false,
         displayName: 'Unverified',
       },
@@ -56,7 +57,7 @@ describe('V2App — Auth Gate & Workspace Shell', () => {
     expect(adapters.controls.getTotalProtectedSubscriptionAttempts()).toBe(0);
   });
 
-  it.each(['shimopus@gmail.com', 'oulmacheva.a@gmail.com'])(
+  it.each([...ALLOWLISTED_EMAILS])(
     'opens the v2 workspace shell for allowlisted organizer %s and cleans up subscriptions on Sign Out',
     async (email) => {
       const user = userEvent.setup();

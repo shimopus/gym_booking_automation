@@ -40,7 +40,7 @@ async function seedFinalizedPollWithSentMessage(overrides: Partial<V2Poll> = {})
   ];
 
   const title = '💰 Summary Payments';
-  const instructions = 'Zelle: 5550100000';
+  const instructions = 'Zelle: 555-0100';
   const renderedText = formatPaymentSummaryHtml({
     title,
     instructions,
@@ -113,7 +113,7 @@ describe('paymentTracker domain workflows', () => {
     expect(messages[0].text).toBe(
       [
         '<b>💰 Summary Payments</b>',
-        'Zelle: 5550100000',
+        'Zelle: 555-0100',
         '',
         'Alice &lt;Ace&gt; (@alice): <b>$25.00</b> ✅',
         '<a href="tg://user?id=202">Bob &amp; Co</a>: <b>$30.00</b> ❌',
@@ -160,7 +160,7 @@ describe('paymentTracker domain workflows', () => {
     // Unchanged header -> skips Telegram call
     const noopResult = await updatePaymentSummaryHeader(adapters, poll.id, {
       title: '  💰 Summary Payments  ',
-      instructions: 'Zelle: 5550100000',
+      instructions: 'Zelle: 555-0100',
     });
     expect(noopResult.ok).toBe(true);
     expect(noopResult.status).toBe('unchanged');

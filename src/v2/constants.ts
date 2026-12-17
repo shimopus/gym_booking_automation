@@ -14,17 +14,14 @@ export const DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE =
   'Деньги переводим по Zelle: {zelle}';
 
 export const DEFAULT_V2_SETTINGS: V2AppSettings = {
-  savedChats: [
-    { id: '-1001111111111', label: 'Test chat' },
-    { id: '-1002222222222', label: 'Main Group' },
-  ],
-  activeChatId: '-1001111111111',
+  savedChats: [],
+  activeChatId: '',
   defaultHourlyRate: 110,
   courts: ['VB1', 'VB2', 'VB3', 'MS4', 'MS5', 'MS6', 'MS7', 'BBallA', 'BBallB'],
   paymentSummaryTitle: '💰 Summary Payments',
-  paymentInstructions: 'Деньги переводим по Zelle: 5550100000',
+  paymentInstructions: '',
   paymentInstructionsTemplate: DEFAULT_PAYMENT_INSTRUCTIONS_TEMPLATE,
-  organizerHandles: ['org_handle'],
+  organizerHandles: [],
   organizers: [],
   defaultPollQuestion: 'Кто готов закоммититься на зал - голосуем! 🏐',
 };

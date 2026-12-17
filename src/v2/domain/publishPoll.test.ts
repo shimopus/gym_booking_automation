@@ -24,7 +24,7 @@ function createStoppedPoll(overrides: Partial<V2Poll> = {}): V2Poll {
         playerId: 'tg_1',
         telegramUserId: 101,
         name: 'Alice',
-        username: 'org_handle',
+        username: 'Org_Handle',
         optionIds: [0, 1],
         optionVotedAt: { 0: 1, 1: 1 },
       },
@@ -55,6 +55,11 @@ function createStoppedPoll(overrides: Partial<V2Poll> = {}): V2Poll {
   };
 }
 
+const TEST_SETTINGS = {
+  ...DEFAULT_V2_SETTINGS,
+  organizerHandles: ['org_handle'],
+};
+
 describe('publishPoll (idempotent sequential publishing & Legacy mirror)', () => {
   it('blocks publishing when an included Session has <= 2 selected Players or no Sessions are included', async () => {
     const pollBelowMin = createStoppedPoll({
@@ -66,7 +71,7 @@ describe('publishPoll (idempotent sequential publishing & Legacy mirror)', () =>
     });
 
     const result = await publishPoll(adapters, pollBelowMin, {
-      settings: DEFAULT_V2_SETTINGS,
+      settings: TEST_SETTINGS,
     });
 
     expect(result.ok).toBe(false);
@@ -80,7 +85,7 @@ describe('publishPoll (idempotent sequential publishing & Legacy mirror)', () =>
     });
     await adapters.store.saveV2Poll(pollNoSessions);
     const noSessionResult = await publishPoll(adapters, pollNoSessions, {
-      settings: DEFAULT_V2_SETTINGS,
+      settings: TEST_SETTINGS,
     });
     expect(noSessionResult.ok).toBe(false);
     if (!noSessionResult.ok) {
@@ -112,7 +117,7 @@ describe('publishPoll (idempotent sequential publishing & Legacy mirror)', () =>
 
     let tick = 5_000;
     const result = await publishPoll(adapters, poll, {
-      settings: DEFAULT_V2_SETTINGS,
+      settings: TEST_SETTINGS,
       now: () => (tick += 100),
     });
 
@@ -131,14 +136,14 @@ describe('publishPoll (idempotent sequential publishing & Legacy mirror)', () =>
     expect(sent).toHaveLength(3);
     expect(sent.every((m) => m.chatId === '-1002222222222')).toBe(true);
     expect(sent[0].text).toContain('<b>Tue 12/15 | 8PM - 10PM | VB1</b>');
-    expect(sent[0].text).toContain('1. Alice (@org_handle)');
+    expect(sent[0].text).toContain('1. Alice (@Org_Handle)');
     expect(sent[0].text).toContain('2. <a href="tg://user?id=202">Bob &lt;Setter&gt;</a>');
     expect(sent[0].text).toContain('3. Charlie &amp; Co');
     expect(sent[0].text).not.toContain('tg://user?id=manual');
 
     expect(sent[2].text).toContain('<b>💰 Week &lt;5&gt;</b>');
     expect(sent[2].text).toContain('Zelle: 555 &amp; thanks');
-    expect(sent[2].text).toContain('Alice (@org_handle): <b>$30.00</b> ✅');
+    expect(sent[2].text).toContain('Alice (@Org_Handle): <b>$30.00</b> ✅');
     expect(sent[2].text).toContain('<a href="tg://user?id=202">Bob &lt;Setter&gt;</a>: <b>$30.00</b> ❌');
     expect(sent[2].text).toContain('Charlie &amp; Co: <b>$30.00</b> ❌');
     expect(sent[2].text).toContain(
@@ -166,7 +171,7 @@ describe('publishPoll (idempotent sequential publishing & Legacy mirror)', () =>
       header: '<b>💰 Week &lt;5&gt;</b>\nZelle: 555 &amp; thanks',
     });
     expect(legacy.sentSummaries?.[0].users).toEqual([
-      { userId: 101, name: 'Alice', username: 'org_handle', total: 30, paid: true },
+      { userId: 101, name: 'Alice', username: 'Org_Handle', total: 30, paid: true },
       { userId: 202, name: 'Bob <Setter>', total: 30, paid: false },
       { name: 'Charlie & Co', total: 30, paid: false },
     ]);
@@ -203,7 +208,7 @@ describe('publishPoll (idempotent sequential publishing & Legacy mirror)', () =>
     };
 
     const firstAttempt = await publishPoll(adapters, poll, {
-      settings: DEFAULT_V2_SETTINGS,
+      settings: TEST_SETTINGS,
     });
 
     expect(firstAttempt.ok).toBe(false);
@@ -216,7 +221,7 @@ describe('publishPoll (idempotent sequential publishing & Legacy mirror)', () =>
 
     // Retry with the updated poll from firstAttempt
     const retryAttempt = await publishPoll(adapters, firstAttempt.poll, {
-      settings: DEFAULT_V2_SETTINGS,
+      settings: TEST_SETTINGS,
     });
 
     expect(retryAttempt.ok).toBe(true);
@@ -255,7 +260,7 @@ describe('publishPoll (idempotent sequential publishing & Legacy mirror)', () =>
     };
 
     const firstAttempt = await publishPoll(adapters, poll, {
-      settings: DEFAULT_V2_SETTINGS,
+      settings: TEST_SETTINGS,
     });
     expect(firstAttempt.ok).toBe(false);
     expect(firstAttempt.poll.stage).toBe('stopped');
@@ -264,7 +269,7 @@ describe('publishPoll (idempotent sequential publishing & Legacy mirror)', () =>
     expect(adapters.controls.getSentMessages()).toHaveLength(2);
 
     const retryAttempt = await publishPoll(adapters, firstAttempt.poll, {
-      settings: DEFAULT_V2_SETTINGS,
+      settings: TEST_SETTINGS,
     });
     expect(retryAttempt.ok).toBe(true);
     expect(retryAttempt.skippedLineupCount).toBe(2);
@@ -285,7 +290,7 @@ describe('publishPoll (idempotent sequential publishing & Legacy mirror)', () =>
     });
 
     const result = await publishPoll(adapters, archivedPoll, {
-      settings: DEFAULT_V2_SETTINGS,
+      settings: TEST_SETTINGS,
     });
 
     expect(result.ok).toBe(false);
@@ -297,12 +302,12 @@ describe('publishPoll (idempotent sequential publishing & Legacy mirror)', () =>
 
   it('uses the default Collector Zelle and template when no draftPaymentInstructions override exists, and preserves explicit draftPaymentInstructions', async () => {
     const settingsWithCollectors = {
-      ...DEFAULT_V2_SETTINGS,
+      ...TEST_SETTINGS,
       paymentInstructions: 'Fallback Zelle: 000',
       paymentInstructionsTemplate: 'Send via Zelle: {zelle}',
       defaultCollectorPlayerId: 'tg_2',
       organizers: [
-        { playerId: 'tg_1', name: 'Alice', username: 'org_handle', zelle: '111-222-3333' },
+        { playerId: 'tg_1', name: 'Alice', username: 'Org_Handle', zelle: '111-222-3333' },
         { playerId: 'tg_2', name: 'Bob', zelle: 'bob@example.com' },
       ],
     };

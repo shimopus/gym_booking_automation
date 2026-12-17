@@ -2,14 +2,14 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createInMemoryAdapters } from './adapters/inMemoryAdapters';
-import { FALLBACK_OPTION_TEXT } from './constants';
+import { ALLOWLISTED_EMAILS, FALLBACK_OPTION_TEXT } from './constants';
 import { telegramPlayerId } from './domain/fcfsReplay';
 import type { AuthUser, LegacyPoll, V2Poll } from './types';
 import { V2App } from './V2App';
 
 const ORGANIZER: AuthUser = {
   uid: 'uid-organizer',
-  email: 'shimopus@gmail.com',
+  email: ALLOWLISTED_EMAILS[0],
   emailVerified: true,
   displayName: 'Organizer',
 };

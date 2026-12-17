@@ -2,14 +2,26 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryAdapters } from './adapters/inMemoryAdapters';
+import { ALLOWLISTED_EMAILS, DEFAULT_V2_SETTINGS } from './constants';
 import type { LegacyPoll, V2Poll } from './types';
 import { V2App } from './V2App';
 
 const ALLOWLISTED_USER = {
   uid: 'uid-admin',
-  email: 'shimopus@gmail.com',
+  email: ALLOWLISTED_EMAILS[0],
   emailVerified: true,
   displayName: 'Organizer',
+};
+
+const TEST_V2_SETTINGS = {
+  ...DEFAULT_V2_SETTINGS,
+  savedChats: [
+    { id: '-1001111111111', label: 'Test chat' },
+    { id: '-1002222222222', label: 'Main Group' },
+  ],
+  activeChatId: '-1001111111111',
+  paymentInstructions: 'Деньги переводим по Zelle: 555-0100',
+  organizerHandles: ['org_handle'],
 };
 
 function readV2Polls(adapters: ReturnType<typeof createInMemoryAdapters>): V2Poll[] {
@@ -35,7 +47,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     const user = userEvent.setup();
     const adapters = createInMemoryAdapters({
       user: ALLOWLISTED_USER,
-      v2Settings: null,
+      v2Settings: TEST_V2_SETTINGS,
       telegramSettings: {
         tgBotToken: '123456:valid-bot-token',
         lastUpdateId: 10,
@@ -159,7 +171,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     const user = userEvent.setup();
     const baseAdapters = createInMemoryAdapters({
       user: ALLOWLISTED_USER,
-      v2Settings: null,
+      v2Settings: TEST_V2_SETTINGS,
       telegramSettings: {
         tgBotToken: '123456:valid-bot-token',
         lastUpdateId: 0,
@@ -299,7 +311,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     const user = userEvent.setup();
     const adapters = createInMemoryAdapters({
       user: ALLOWLISTED_USER,
-      v2Settings: null,
+      v2Settings: TEST_V2_SETTINGS,
       telegramSettings: {
         tgBotToken: '123456:valid-bot-token',
         lastUpdateId: 0,
@@ -327,7 +339,7 @@ describe('V2App — Create Poll, Fallback Option & Legacy Create Mirror', () => 
     const settingsDialog = screen.getByRole('dialog', { name: /settings/i });
     await user.click(
       within(settingsDialog).getByRole('radio', {
-        name: /select сильный состав as active chat/i,
+        name: /select main group as active chat/i,
       }),
     );
     await user.click(within(settingsDialog).getByRole('button', { name: /save settings/i }));

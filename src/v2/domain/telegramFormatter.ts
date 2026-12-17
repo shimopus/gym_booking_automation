@@ -263,13 +263,11 @@ export function buildInitialPaymentSummaryState(
 }
 
 /**
- * Deterministic Telegram HTML formatter for Payment Summaries.
- * Shared directly by live previews, initial Publish (#9), and Live Payment Tracker edits/re-sends (#10).
- * Never includes the app-only "Total to collect" figure.
+ * Deterministic Telegram HTML formatter for Payment Summary title + optional instructions header.
  */
-export function formatPaymentSummaryHtml(summary: PaymentSummaryFormatInput): string {
-  const trimmedTitle = summary.title.trim();
-  const trimmedInstructions = summary.instructions.trim();
+export function formatPaymentSummaryHeader(title: string, instructions: string): string {
+  const trimmedTitle = title.trim();
+  const trimmedInstructions = instructions.trim();
 
   const headerLines: string[] = [];
   if (trimmedTitle) {
@@ -278,8 +276,17 @@ export function formatPaymentSummaryHtml(summary: PaymentSummaryFormatInput): st
   if (trimmedInstructions) {
     headerLines.push(escapeTelegramHtml(trimmedInstructions));
   }
+  return headerLines.join('\n');
+}
 
-  let html = headerLines.length > 0 ? `${headerLines.join('\n')}\n\n` : '';
+/**
+ * Deterministic Telegram HTML formatter for Payment Summaries.
+ * Shared directly by live previews, initial Publish (#9), and Live Payment Tracker edits/re-sends (#10).
+ * Never includes the app-only "Total to collect" figure.
+ */
+export function formatPaymentSummaryHtml(summary: PaymentSummaryFormatInput): string {
+  const header = formatPaymentSummaryHeader(summary.title, summary.instructions);
+  let html = header ? `${header}\n\n` : '';
 
   for (const row of summary.rows) {
     const mention = formatPlayerMention(row);

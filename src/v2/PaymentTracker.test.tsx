@@ -2,14 +2,14 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryAdapters } from './adapters/inMemoryAdapters';
-import { FALLBACK_OPTION_TEXT } from './constants';
+import { ALLOWLISTED_EMAILS, FALLBACK_OPTION_TEXT } from './constants';
 import { formatPaymentSummaryHtml } from './domain/telegramFormatter';
 import type { AuthUser, Player, V2Poll } from './types';
 import { V2App } from './V2App';
 
 const ORGANIZER: AuthUser = {
   uid: 'uid-organizer',
-  email: 'shimopus@gmail.com',
+  email: ALLOWLISTED_EMAILS[0],
   emailVerified: true,
   displayName: 'Organizer',
 };
@@ -48,7 +48,7 @@ async function createSeededFinalizedWorkspace(options?: {
   ];
 
   const title = '💰 Summary Payments';
-  const instructions = 'Деньги переводим по Zelle: 5550100000';
+  const instructions = 'Деньги переводим по Zelle: 555-0100';
   const renderedText = formatPaymentSummaryHtml({
     title,
     instructions,

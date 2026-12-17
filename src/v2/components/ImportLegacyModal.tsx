@@ -111,7 +111,7 @@ export function ImportLegacyModal({
               value={targetChatId}
               disabled={isImporting}
               onChange={(event) => setTargetChatId(event.target.value)}
-              placeholder="e.g. -1002222222222"
+              placeholder="e.g. -1001234567890"
               className="w-full rounded-xl border border-neutral-200 bg-white px-3.5 py-2 text-sm text-neutral-900 font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-400 disabled:opacity-60"
             />
 

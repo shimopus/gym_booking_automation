@@ -1,4 +1,28 @@
 import { SentSummary } from '../types';
+import { DEFAULT_V2_SETTINGS } from '../v2/constants';
+import { resolveDefaultPaymentInstructions } from '../v2/domain/settings';
+import { formatPaymentSummaryHeader } from '../v2/domain/telegramFormatter';
+import type { V2AppSettings } from '../v2/types';
+
+const DEFAULT_LEGACY_SUMMARY_HEADER = `<b>${DEFAULT_V2_SETTINGS.paymentSummaryTitle}</b>`;
+
+/**
+ * Builds the Telegram HTML Payment Summary header for Legacy from resolved v2 settings.
+ */
+export function buildLegacySummaryHeader(
+  settings: Pick<
+    V2AppSettings,
+    | 'paymentSummaryTitle'
+    | 'paymentInstructions'
+    | 'paymentInstructionsTemplate'
+    | 'organizers'
+    | 'defaultCollectorPlayerId'
+  >,
+): string {
+  const title = settings.paymentSummaryTitle.trim() || DEFAULT_V2_SETTINGS.paymentSummaryTitle;
+  const instructions = resolveDefaultPaymentInstructions(settings);
+  return formatPaymentSummaryHeader(title, instructions);
+}
 
 /**
  * Extracts the header (everything before the user list) and footer (everything after)
@@ -10,7 +34,7 @@ export function extractSummaryHeaderAndFooter(
 ): { header: string; footer: string } {
   if (!existingText || !existingText.trim()) {
     return {
-      header: `<b>💰 Summary Payments</b>\nДеньги переводим по Zelle: 5550100000`,
+      header: DEFAULT_LEGACY_SUMMARY_HEADER,
       footer: ''
     };
   }
@@ -68,7 +92,7 @@ export function extractSummaryHeaderAndFooter(
   const footer = lines.slice(lastUserLineIdx + 1).join('\n').trimStart();
 
   return {
-    header: header || `<b>💰 Summary Payments</b>\nДеньги переводим по Zelle: 5550100000`,
+    header: header || DEFAULT_LEGACY_SUMMARY_HEADER,
     footer
   };
 }

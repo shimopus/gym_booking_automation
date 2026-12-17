@@ -14,7 +14,7 @@ describe('settings domain helpers', () => {
     it.each([
       ['org_handle', 'org_handle'],
       ['@org_handle', 'org_handle'],
-      ['  @org_handle  ', 'org_handle'],
+      ['  @Org_Handle  ', 'org_handle'],
       ['@@Alice_VB', 'alice_vb'],
       ['   ', ''],
       ['@@@', ''],
@@ -25,7 +25,7 @@ describe('settings domain helpers', () => {
 
   describe('normalizeHandles', () => {
     it('normalizes, removes blanks, and deduplicates handles case-insensitively while preserving order', () => {
-      expect(normalizeHandles(['@org_handle', '  ', '@Alice', 'org_handle', 'ALICE', 'bob'])).toEqual([
+      expect(normalizeHandles(['@Org_Handle', '  ', '@Alice', 'org_handle', 'ALICE', 'bob'])).toEqual([
         'org_handle',
         'alice',
         'bob',
@@ -50,20 +50,17 @@ describe('settings domain helpers', () => {
   });
 
   describe('resolveV2Settings', () => {
-    it('returns seeded defaults when stored settings are null', () => {
+    it('returns clean default settings without personal/group data when stored settings are null', () => {
       const resolved = resolveV2Settings(null);
       expect(resolved).toEqual({
-        savedChats: [
-          { id: '-1001111111111', label: 'Test chat' },
-          { id: '-1002222222222', label: 'Main Group' },
-        ],
-        activeChatId: '-1001111111111',
+        savedChats: [],
+        activeChatId: '',
         defaultHourlyRate: 110,
         courts: ['VB1', 'VB2', 'VB3', 'MS4', 'MS5', 'MS6', 'MS7', 'BBallA', 'BBallB'],
         paymentSummaryTitle: '💰 Summary Payments',
-        paymentInstructions: 'Деньги переводим по Zelle: 5550100000',
+        paymentInstructions: '',
         paymentInstructionsTemplate: 'Деньги переводим по Zelle: {zelle}',
-        organizerHandles: ['org_handle'],
+        organizerHandles: [],
         organizers: [],
         defaultPollQuestion: 'Кто готов закоммититься на зал - голосуем! 🏐',
       });
@@ -102,7 +99,7 @@ describe('settings domain helpers', () => {
 
     it('sanitizes, deduplicates, and omits empty optional fields on structured organizers while keeping legacy organizerHandles intact', () => {
       const resolved = resolveV2Settings({
-        organizerHandles: ['@org_handle'],
+        organizerHandles: ['@Org_Handle'],
         organizers: [
           {
             playerId: ' tg_101 ',
@@ -237,11 +234,11 @@ describe('settings domain helpers', () => {
         V2AppSettings,
         'paymentInstructions' | 'paymentInstructionsTemplate' | 'organizers' | 'defaultCollectorPlayerId'
       > = {
-        paymentInstructions: 'Деньги переводим по Zelle: 5550100000',
+        paymentInstructions: 'Деньги переводим по Zelle: 555-0100',
       };
       expect(resolveDefaultCollector(legacyDoc)).toBeUndefined();
       expect(resolveDefaultPaymentInstructions(legacyDoc)).toBe(
-        'Деньги переводим по Zelle: 5550100000',
+        'Деньги переводим по Zelle: 555-0100',
       );
     });
   });

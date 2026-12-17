@@ -1,5 +1,6 @@
 import React from 'react';
 import { X } from 'lucide-react';
+import type { SavedChat } from '../v2/types';
 
 interface SettingsModalProps {
   showSettings: boolean;
@@ -10,6 +11,7 @@ interface SettingsModalProps {
   setTgChatId: (c: string) => void;
   defaultHourlyPrice: number;
   setDefaultHourlyPrice: (p: number) => void;
+  savedChats?: SavedChat[];
   handleSaveSettings: () => void;
 }
 
@@ -22,6 +24,7 @@ export function SettingsModal({
   setTgChatId,
   defaultHourlyPrice,
   setDefaultHourlyPrice,
+  savedChats = [],
   handleSaveSettings
 }: SettingsModalProps) {
   if (!showSettings) return null;
@@ -42,8 +45,9 @@ export function SettingsModal({
           <section className="space-y-4">
             <h4 className="text-sm font-bold text-neutral-400 uppercase tracking-wider">Telegram Notifications</h4>
             <div>
-              <label className="block text-sm font-medium text-neutral-700 mb-1">Bot Token</label>
+              <label htmlFor="legacy-bot-token" className="block text-sm font-medium text-neutral-700 mb-1">Bot Token</label>
               <input 
+                id="legacy-bot-token"
                 type="password" 
                 value={tgBotToken}
                 onChange={e => setTgBotToken(e.target.value)}
@@ -52,23 +56,39 @@ export function SettingsModal({
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-neutral-700 mb-1">Chat ID</label>
-              <select 
-                value={tgChatId}
-                onChange={e => setTgChatId(e.target.value)}
-                className="w-full p-2.5 border border-neutral-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white"
-              >
-                <option value="">Select a chat...</option>
-                <option value="-1001111111111">Test chat (-1001111111111)</option>
-                <option value="-1002222222222">Main Group (-1002222222222)</option>
-                {tgChatId && tgChatId !== "-1001111111111" && tgChatId !== "-1002222222222" && (
-                  <option value={tgChatId}>Current: {tgChatId}</option>
-                )}
-              </select>
+              <label htmlFor="legacy-chat-id" className="block text-sm font-medium text-neutral-700 mb-1">Chat ID</label>
+              {savedChats.length > 0 ? (
+                <select 
+                  id="legacy-chat-id"
+                  value={tgChatId}
+                  onChange={e => setTgChatId(e.target.value)}
+                  className="w-full p-2.5 border border-neutral-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white"
+                >
+                  <option value="">Select a chat...</option>
+                  {savedChats.map((chat) => (
+                    <option key={chat.id} value={chat.id}>
+                      {chat.label} ({chat.id})
+                    </option>
+                  ))}
+                  {tgChatId && !savedChats.some((chat) => chat.id === tgChatId) && (
+                    <option value={tgChatId}>Current: {tgChatId}</option>
+                  )}
+                </select>
+              ) : (
+                <input
+                  id="legacy-chat-id"
+                  type="text"
+                  value={tgChatId}
+                  onChange={e => setTgChatId(e.target.value)}
+                  className="w-full p-2.5 border border-neutral-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none bg-white"
+                  placeholder="e.g. -1001234567890"
+                />
+              )}
             </div>
             <div>
-              <label className="block text-sm font-medium text-neutral-700 mb-1">Default Price for 1h ($)</label>
+              <label htmlFor="legacy-default-hourly-price" className="block text-sm font-medium text-neutral-700 mb-1">Default Price for 1h ($)</label>
               <input 
+                id="legacy-default-hourly-price"
                 type="number" 
                 value={defaultHourlyPrice}
                 onChange={e => setDefaultHourlyPrice(parseFloat(e.target.value) || 0)}

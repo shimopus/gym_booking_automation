@@ -12,16 +12,21 @@ import {
   saveRawUpdatesToFirebase 
 } from '../services/firebaseService';
 import { 
+  buildLegacySummaryHeader,
   extractSummaryHeaderAndFooter, 
   toggleUserPaidInSummaryText, 
   buildSummaryMessageText 
 } from '../utils/summaryFormat';
+import { resolveV2Settings } from '../v2/domain/settings';
+import { isOrganizerPlayer } from '../v2/domain/telegramFormatter';
+import type { V2AppSettings } from '../v2/types';
 
 export function useTelegram(user: any, isAuthReady: boolean) {
   const [tgBotToken, setTgBotToken] = useState('');
   const [tgChatId, setTgChatId] = useState('');
   const [defaultHourlyPrice, setDefaultHourlyPrice] = useState(110);
   const [lastUpdateId, setLastUpdateId] = useState(0);
+  const [v2Settings, setV2Settings] = useState<V2AppSettings>(() => resolveV2Settings(null));
   const [activePolls, setActivePolls] = useState<ActivePoll[]>([]);
   const [deletedPolls, setDeletedPolls] = useState<ActivePoll[]>([]);
   const [lastRemovedPoll, setLastRemovedPoll] = useState<ActivePoll | null>(null);
@@ -87,10 +92,17 @@ export function useTelegram(user: any, isAuthReady: boolean) {
       }
     });
 
+    const unsubscribeV2Settings = onSnapshot(doc(db, 'v2Settings', 'app'), (docSnap) => {
+      setV2Settings(
+        resolveV2Settings(docSnap.exists() ? (docSnap.data() as Partial<V2AppSettings>) : null),
+      );
+    });
+
     return () => {
       unsubscribePolls();
       unsubscribeDeletedPolls();
       unsubscribeSettings();
+      unsubscribeV2Settings();
     };
   }, [isAuthReady, user]);
 
@@ -1013,7 +1025,7 @@ export function useTelegram(user: any, isAuthReady: boolean) {
     }
 
     if (Object.keys(userCosts).length > 0) {
-      let summary = `<b>💰 Summary Payments</b>\nДеньги переводим по Zelle: 5550100000\n\n`;
+      let summary = `${buildLegacySummaryHeader(v2Settings)}\n\n`;
       const sortedUsers = Object.entries(userCosts)
         .map(([userId, data]) => ({ userId: Number(userId), ...data }))
         .sort((a, b) => a.name.localeCompare(b.name));
@@ -1025,7 +1037,10 @@ export function useTelegram(user: any, isAuthReady: boolean) {
           : `<a href="tg://user?id=${u.userId}">${u.name}</a>`;
         
         const displayName = u.username ? `${u.name} (${mention})` : mention;
-        const isOrganizer = u.username?.toLowerCase() === 'org_handle';
+        const isOrganizer = isOrganizerPlayer(
+          { telegramUserId: u.userId, username: u.username },
+          v2Settings,
+        );
         const statusEmoji = isOrganizer ? ' ✅' : ' ❌';
         summary += `${displayName}: <b>$${roundedTotal.toFixed(2)}</b>${statusEmoji}\n`;
         
@@ -1234,6 +1249,7 @@ export function useTelegram(user: any, isAuthReady: boolean) {
     setTgChatId,
     defaultHourlyPrice,
     setDefaultHourlyPrice,
+    savedChats: v2Settings.savedChats,
     activePolls: pollsWithAnswers,
     isRefreshingPolls,
     isSendingPoll,

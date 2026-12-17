@@ -1,3 +1,4 @@
+import { ALLOWLISTED_EMAILS } from '../constants';
 import type {
   AuthUser,
   LegacyPoll,
@@ -89,7 +90,7 @@ export function createInMemoryAdapters(
   let currentUser: AuthUser | null = seed.user ?? null;
   let nextSignInUser: AuthUser = seed.signInUser ?? {
     uid: 'uid-allowlisted',
-    email: 'shimopus@gmail.com',
+    email: ALLOWLISTED_EMAILS[0],
     emailVerified: true,
     displayName: 'Organizer',
   };

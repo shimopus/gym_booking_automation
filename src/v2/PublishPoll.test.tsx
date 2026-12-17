@@ -2,13 +2,13 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { createInMemoryAdapters } from './adapters/inMemoryAdapters';
-import { DEFAULT_V2_SETTINGS, FALLBACK_OPTION_TEXT } from './constants';
+import { ALLOWLISTED_EMAILS, DEFAULT_V2_SETTINGS, FALLBACK_OPTION_TEXT } from './constants';
 import type { AuthUser, LegacyPoll, V2Poll } from './types';
 import { V2App } from './V2App';
 
 const ORGANIZER: AuthUser = {
   uid: 'uid-organizer',
-  email: 'shimopus@gmail.com',
+  email: ALLOWLISTED_EMAILS[0],
   emailVerified: true,
   displayName: 'Organizer',
 };
@@ -33,7 +33,7 @@ function createStoppedPollFixture(overrides: Partial<V2Poll> = {}): V2Poll {
         playerId: 'tg_1',
         telegramUserId: 101,
         name: 'Zoe Organizer',
-        username: 'org_handle',
+        username: 'ORG_HANDLE',
         optionIds: [0, 1],
         optionVotedAt: { 0: 1, 1: 1 },
       },
@@ -72,6 +72,7 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
       user: ORGANIZER,
       v2Settings: {
         ...DEFAULT_V2_SETTINGS,
+        paymentInstructions: 'Деньги переводим по Zelle: 555-0100',
         organizerHandles: ['org_handle'],
       },
       telegramSettings: { tgBotToken: 'bot-token', lastUpdateId: 0 },
@@ -87,7 +88,7 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
     const lineup0 = within(dialog).getByTestId('lineup-preview-0');
     const lineup1 = within(dialog).getByTestId('lineup-preview-1');
     expect(lineup0).toHaveTextContent('Tue 12/15 | 8PM - 10PM | VB1');
-    expect(lineup0).toHaveTextContent('1. Zoe Organizer (@org_handle)');
+    expect(lineup0).toHaveTextContent('1. Zoe Organizer (@ORG_HANDLE)');
     expect(lineup0).toHaveTextContent('2. Bob <Setter>');
     expect(lineup0).toHaveTextContent('3. Alice & Co');
     expect(lineup1).toHaveTextContent('Thu 12/17 | 8PM - 10PM | VB2');
@@ -97,10 +98,10 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
     // Shares: VB1 ($90/3 = $30) + VB2 ($120/3 = $40) = $70.00 each -> Total to collect: $210.00
     const summaryBubble = within(dialog).getByTestId('payment-summary-preview');
     expect(summaryBubble).toHaveTextContent('💰 Summary Payments');
-    expect(summaryBubble).toHaveTextContent('Деньги переводим по Zelle: 5550100000');
+    expect(summaryBubble).toHaveTextContent('Деньги переводим по Zelle: 555-0100');
     expect(summaryBubble).toHaveTextContent('Alice & Co: $70.00 ❌');
     expect(summaryBubble).toHaveTextContent('Bob <Setter>: $70.00 ❌');
-    expect(summaryBubble).toHaveTextContent('Zoe Organizer (@org_handle): $70.00 ✅');
+    expect(summaryBubble).toHaveTextContent('Zoe Organizer (@ORG_HANDLE): $70.00 ✅');
     expect(summaryBubble).not.toHaveTextContent('Total to collect');
     expect(within(dialog).getByTestId('preview-total-to-collect')).toHaveTextContent('$210.00');
 
@@ -161,7 +162,7 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
       [
         '<b>Tue 12/15 | 8PM - 10PM | VB1</b>',
         '',
-        '1. Zoe Organizer (@org_handle)',
+        '1. Zoe Organizer (@ORG_HANDLE)',
         '2. <a href="tg://user?id=202">Bob &lt;Setter&gt;</a>',
         '3. Alice &amp; Co',
         '',
@@ -176,7 +177,7 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
         '',
         'Alice &amp; Co: <b>$33.50</b> ❌',
         '<a href="tg://user?id=202">Bob &lt;Setter&gt;</a>: <b>$33.50</b> ❌',
-        'Zoe Organizer (@org_handle): <b>$33.50</b> ✅',
+        'Zoe Organizer (@ORG_HANDLE): <b>$33.50</b> ✅',
         '',
       ].join('\n'),
     );
@@ -552,7 +553,7 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
         defaultHourlyRate: 110,
         courts: ['VB1'],
         paymentSummaryTitle: '💰 Summary Payments',
-        paymentInstructions: 'Деньги переводим по Zelle: 5550100000',
+        paymentInstructions: 'Деньги переводим по Zelle: 555-0100',
         organizerHandles: ['org_handle'],
         defaultPollQuestion: 'Play?',
       },
@@ -566,10 +567,10 @@ describe('V2App — Live Previews, Guardrails & Idempotent Publish & Finalize (#
 
     expect(within(dialog2).queryByLabelText(/collector/i)).not.toBeInTheDocument();
     expect(within(dialog2).getByLabelText(/payment instructions/i)).toHaveValue(
-      'Деньги переводим по Zelle: 5550100000',
+      'Деньги переводим по Zelle: 555-0100',
     );
     expect(within(dialog2).getByTestId('payment-summary-preview')).toHaveTextContent(
-      'Деньги переводим по Zelle: 5550100000',
+      'Деньги переводим по Zelle: 555-0100',
     );
   });
 });
