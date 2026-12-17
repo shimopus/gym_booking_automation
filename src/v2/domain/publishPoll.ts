@@ -278,7 +278,36 @@ export async function publishPoll(
       continue;
     }
 
-    const text = formatLineupHtml(session.text, session.selectedPlayers);
+    const currentCalculation = calculatePollRoster(workingPoll);
+    const currentSession = currentCalculation.includedSessions.find(
+      (item) => item.optionIndex === session.optionIndex,
+    );
+    if (!currentSession) {
+      continue;
+    }
+    if (currentSession.isBelowMinPlayers) {
+      return {
+        ok: false,
+        error: `Every included Session needs at least ${MIN_SELECTED_PLAYERS_PER_SESSION} selected Players before publishing (or exclude: ${currentSession.text}).`,
+        poll: workingPoll,
+        sentLineupCount,
+        skippedLineupCount,
+        sentSummary,
+      };
+    }
+
+    const text = formatLineupHtml(currentSession.text, currentSession.selectedPlayers);
+    if (text.length > TELEGRAM_MESSAGE_MAX_LENGTH) {
+      return {
+        ok: false,
+        error: `Lineup for "${currentSession.text}" exceeds Telegram's ${TELEGRAM_MESSAGE_MAX_LENGTH}-character message limit (${text.length} characters).`,
+        poll: workingPoll,
+        sentLineupCount,
+        skippedLineupCount,
+        sentSummary,
+      };
+    }
+
     const sendResult = await adapters.telegram.sendMessage({
       botToken,
       chatId,
@@ -289,7 +318,7 @@ export async function publishPoll(
     if (!sendResult.ok) {
       return {
         ok: false,
-        error: `Failed to send Lineup for "${session.text}": ${sendResult.error.message}`,
+        error: `Failed to send Lineup for "${currentSession.text}": ${sendResult.error.message}`,
         poll: workingPoll,
         sentLineupCount,
         skippedLineupCount,

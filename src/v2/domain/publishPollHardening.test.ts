@@ -344,5 +344,57 @@ describe('publishPoll concurrency & validation hardening (#21)', () => {
     expect(result.poll.stage).toBe('stopped');
     expect(result.sentSummary).toBe(false);
   });
+
+  it('recomputes calculatePollRoster from the reloaded poll before each Lineup send so Lineup and Payment Summary stay in sync', async () => {
+    const poll = makeStoppedPoll();
+    const adapters = createInMemoryAdapters({
+      telegramSettings: { tgBotToken: 'bot-token' },
+      v2Polls: [poll],
+    });
+
+    const origSendMessage = adapters.telegram.sendMessage.bind(adapters.telegram);
+    let sendCallIndex = 0;
+    adapters.telegram.sendMessage = async (params) => {
+      sendCallIndex += 1;
+      const response = await origSendMessage(params);
+      if (sendCallIndex === 1) {
+        // Concurrent organizer adds Dana to Session 1 while Lineup 0 is in flight
+        await adapters.store.updateV2PollTransaction(poll.id, (current) => {
+          if (!current) return null;
+          return {
+            ...current,
+            rosterPlayers: {
+              ...current.rosterPlayers,
+              tg_104: {
+                playerId: 'tg_104',
+                telegramUserId: 104,
+                name: 'Dana',
+                username: 'dana_tg',
+                optionIds: [1],
+                optionVotedAt: { 1: 1004 },
+              },
+            },
+            sessionPlayerOrder: {
+              ...current.sessionPlayerOrder,
+              1: ['tg_101', 'tg_102', 'tg_103', 'tg_104'],
+            },
+          };
+        });
+      }
+      return response;
+    };
+
+    const result = await publishPoll(adapters, poll, {
+      settings: makeSettings(),
+      now: () => 5000,
+    });
+
+    expect(result.ok).toBe(true);
+    const sentMessages = adapters.controls.getSentMessages();
+    expect(sentMessages).toHaveLength(3);
+    // Lineup 1 (second message) must include Dana just like the Payment Summary (third message)
+    expect(sentMessages[1].text).toContain('4. Dana (@dana_tg)');
+    expect(sentMessages[2].text).toContain('Dana (@dana_tg)');
+  });
 });
 
