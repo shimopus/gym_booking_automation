@@ -1,7 +1,10 @@
 import { SentSummary } from '../types';
+import { DEFAULT_V2_SETTINGS } from '../v2/constants';
 import { resolveDefaultPaymentInstructions } from '../v2/domain/settings';
-import { escapeTelegramHtml, isOrganizerPlayer } from '../v2/domain/telegramFormatter';
+import { formatPaymentSummaryHeader } from '../v2/domain/telegramFormatter';
 import type { V2AppSettings } from '../v2/types';
+
+const DEFAULT_LEGACY_SUMMARY_HEADER = `<b>${DEFAULT_V2_SETTINGS.paymentSummaryTitle}</b>`;
 
 /**
  * Builds the Telegram HTML Payment Summary header for Legacy from resolved v2 settings.
@@ -16,23 +19,9 @@ export function buildLegacySummaryHeader(
     | 'defaultCollectorPlayerId'
   >,
 ): string {
-  const title = settings.paymentSummaryTitle.trim() || '💰 Summary Payments';
-  const instructions = resolveDefaultPaymentInstructions(settings).trim();
-  const titleLine = `<b>${escapeTelegramHtml(title)}</b>`;
-  return instructions ? `${titleLine}\n${escapeTelegramHtml(instructions)}` : titleLine;
-}
-
-/**
- * Returns true if a Legacy Telegram voter matches any configured Organizer in v2 settings.
- */
-export function isLegacyOrganizerUser(
-  user: { userId?: number; username?: string },
-  settings: Pick<V2AppSettings, 'organizerHandles' | 'organizers'>,
-): boolean {
-  return isOrganizerPlayer(
-    { telegramUserId: user.userId, username: user.username },
-    settings,
-  );
+  const title = settings.paymentSummaryTitle.trim() || DEFAULT_V2_SETTINGS.paymentSummaryTitle;
+  const instructions = resolveDefaultPaymentInstructions(settings);
+  return formatPaymentSummaryHeader(title, instructions);
 }
 
 /**
@@ -45,7 +34,7 @@ export function extractSummaryHeaderAndFooter(
 ): { header: string; footer: string } {
   if (!existingText || !existingText.trim()) {
     return {
-      header: `<b>💰 Summary Payments</b>`,
+      header: DEFAULT_LEGACY_SUMMARY_HEADER,
       footer: ''
     };
   }
@@ -103,7 +92,7 @@ export function extractSummaryHeaderAndFooter(
   const footer = lines.slice(lastUserLineIdx + 1).join('\n').trimStart();
 
   return {
-    header: header || `<b>💰 Summary Payments</b>`,
+    header: header || DEFAULT_LEGACY_SUMMARY_HEADER,
     footer
   };
 }

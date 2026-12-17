@@ -14,11 +14,11 @@ import {
 import { 
   buildLegacySummaryHeader,
   extractSummaryHeaderAndFooter, 
-  isLegacyOrganizerUser,
   toggleUserPaidInSummaryText, 
   buildSummaryMessageText 
 } from '../utils/summaryFormat';
 import { resolveV2Settings } from '../v2/domain/settings';
+import { isOrganizerPlayer } from '../v2/domain/telegramFormatter';
 import type { V2AppSettings } from '../v2/types';
 
 export function useTelegram(user: any, isAuthReady: boolean) {
@@ -1037,7 +1037,10 @@ export function useTelegram(user: any, isAuthReady: boolean) {
           : `<a href="tg://user?id=${u.userId}">${u.name}</a>`;
         
         const displayName = u.username ? `${u.name} (${mention})` : mention;
-        const isOrganizer = isLegacyOrganizerUser(u, v2Settings);
+        const isOrganizer = isOrganizerPlayer(
+          { telegramUserId: u.userId, username: u.username },
+          v2Settings,
+        );
         const statusEmoji = isOrganizer ? ' ✅' : ' ❌';
         summary += `${displayName}: <b>$${roundedTotal.toFixed(2)}</b>${statusEmoji}\n`;
         

@@ -3,7 +3,6 @@ import {
   buildLegacySummaryHeader,
   buildSummaryMessageText,
   extractSummaryHeaderAndFooter,
-  isLegacyOrganizerUser,
 } from './summaryFormat';
 
 describe('summaryFormat', () => {
@@ -104,23 +103,6 @@ describe('summaryFormat', () => {
       });
 
       expect(header).toBe('<b>💰 Summary Payments</b>');
-    });
-  });
-
-  describe('isLegacyOrganizerUser', () => {
-    it('matches structured organizers by telegramUserId or @handle and legacy organizerHandles', () => {
-      const settings = {
-        organizerHandles: ['legacy_org'],
-        organizers: [
-          { playerId: 'tg_101', name: 'Alex', telegramUserId: 101 },
-          { playerId: 'tg_102', name: 'Sam', username: 'sam_org', telegramUserId: 102 },
-        ],
-      };
-
-      expect(isLegacyOrganizerUser({ userId: 101, username: undefined }, settings)).toBe(true);
-      expect(isLegacyOrganizerUser({ userId: 999, username: 'SAM_ORG' }, settings)).toBe(true);
-      expect(isLegacyOrganizerUser({ userId: 888, username: '@Legacy_Org' }, settings)).toBe(true);
-      expect(isLegacyOrganizerUser({ userId: 777, username: 'regular_player' }, settings)).toBe(false);
     });
   });
 });
